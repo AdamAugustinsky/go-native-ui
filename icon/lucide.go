@@ -32,8 +32,8 @@ const (
 	LucideSmallPt = 14
 )
 
-// Size returns s at pt points: a Lucide icon's side, or an SF Symbol's point
-// size.
+// Size returns s at pt points: a Lucide or brand icon's side, or an SF
+// Symbol's point size.
 func (s Spec) Size(pt float32) Spec {
 	s.Pt = pt
 	return s
@@ -62,10 +62,9 @@ func lucideStroke(weight float32) float64 {
 	return min(3, max(1, 2+1.25*float64(weight)))
 }
 
-// lucideSidePx is the side in pixels of a Lucide spec drawn at scale (pixels
-// per point): whole pixels, so that the 24-unit grid maps the same way onto
-// every icon of a size and the image needs no resampling.
-func lucideSidePx(sp Spec, scale float32) int {
+// squareSidePx sizes the 24-unit grid of Lucide and brand icons in whole
+// pixels so the image needs no resampling.
+func squareSidePx(sp Spec, scale float32) int {
 	return max(1, int(math.Round(float64(sp.Pt*scaleFactor(sp.Scale)*scale))))
 }
 
@@ -87,7 +86,8 @@ func lucideIcon(name string) (lucide.Icon, bool) {
 	return ic, ok
 }
 
-// lucideRaster draws Lucide icons into coverage: one per Atlas, reused.
+// lucideRaster draws Lucide and brand icons into coverage: one per Atlas,
+// reused.
 type lucideRaster struct {
 	img     image.Alpha
 	scan    *rasterx.ScannerGV
@@ -105,7 +105,16 @@ type lucideRaster struct {
 // the coverage, side×side bytes. Lucide keeps its drawing inside the grid
 // with its caps, so there is no margin.
 func (r *lucideRaster) draw(dst []byte, ic lucide.Icon, side int, sw float64, fill bool) []byte {
+	pix := r.surface(dst, side)
 	r.fillAll = fill
+	r.k = float64(side) / lucide.Grid
+	w := fixed.Int26_6(math.Round(sw * r.k * 64))
+	r.stroker.SetStroke(w, 4<<6, rasterx.RoundCap, nil, rasterx.RoundGap, rasterx.Round)
+	ic.Decode(r)
+	return pix
+}
+
+func (r *lucideRaster) surface(dst []byte, side int) []byte {
 	if cap(dst) < side*side {
 		dst = make([]byte, side*side)
 	}
@@ -125,10 +134,6 @@ func (r *lucideRaster) draw(dst []byte, ic lucide.Icon, side int, sw float64, fi
 		r.side = side
 	}
 	r.scan.Dest = &r.img
-	r.k = float64(side) / lucide.Grid
-	w := fixed.Int26_6(math.Round(sw * r.k * 64))
-	r.stroker.SetStroke(w, 4<<6, rasterx.RoundCap, nil, rasterx.RoundGap, rasterx.Round)
-	ic.Decode(r)
 	return pix
 }
 

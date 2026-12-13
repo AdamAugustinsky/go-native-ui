@@ -5,9 +5,9 @@
 // Lucide is ISC-licensed artwork, vendored in third_party/lucide with its
 // licence (DECISIONS.md, the Lucide entry); no symbol font is redistributed.
 //
-// An icon is a Spec: the name of its Lucide icon (Lucide("search")), or of its
-// SF Symbol and its Segoe codepoint, and a fallback rune. Standard lists the
-// icons the widgets use; an app adds its own after them.
+// An icon is a Spec: a Lucide icon (Lucide("search")), a brand mark, or a
+// system symbol with a fallback rune. Standard lists the icons the widgets
+// use; an app adds its own after them.
 //
 // # Where an icon comes from
 //
@@ -22,6 +22,7 @@
 //     the text colour (SourceLucide). Its image is a whole number of pixels on
 //     a side at the window's scale, drawn at that size, so a 16 pt icon is
 //     16×16 px at 1× and 32×32 px at 2×.
+//   - Brand marks also rasterise from outlines into that atlas (SourceBrand).
 //   - Without a Lucide name, or with a name the set lacks, the SF Symbol is
 //     rasterised through AppKit into the same atlas (SourceImage; macOS).
 //   - Failing that, the Segoe codepoint is set as text in the symbol font if the
@@ -82,6 +83,7 @@ type ID uint16
 // with Symbol, Segoe and Fallback and no Lucide name draws the system's
 // symbols.
 type Spec struct {
+	brand *brandMark
 	// Lucide is the name of a Lucide icon ("search"; the files of
 	// lucide-static, aliases included), drawn on every system; empty for
 	// none.
@@ -97,8 +99,8 @@ type Spec struct {
 	// Fallback is a glyph of the system UI font, used where no symbol is
 	// available; 0 for none.
 	Fallback rune
-	// Pt is the size in points: a Lucide icon's side, an SF Symbol's point
-	// size, a glyph's font size.
+	// Pt is the size in points: a Lucide or brand icon's side, an SF
+	// Symbol's point size, or a glyph's font size.
 	Pt float32
 	// Weight is the weight as NSFontWeight: 0 regular, 0.23 medium, 0.3
 	// semibold. It sets an SF Symbol's weight and a Lucide icon's stroke
@@ -124,6 +126,8 @@ const (
 	SourceFallback
 	// SourceLucide: a Lucide icon, rasterised into the atlas.
 	SourceLucide
+	// SourceBrand: a brand mark, rasterised into the atlas.
+	SourceBrand
 )
 
 // TextSystem is what an Atlas needs from the text system; *text.System
@@ -353,9 +357,18 @@ func (a *Atlas) rasterOne(i int) {
 	scale := a.scale
 	e := &a.ents[i]
 	*e = entry{}
+	if sp.brand != nil {
+		side := squareSidePx(sp, scale)
+		pix := a.lr.drawBrand(a.scratch, sp.brand.outline, side)
+		a.scratch = pix[:0]
+		if a.putImage(e, SourceBrand, pix, side, side) {
+			return
+		}
+		a.overflow(sp.brand.name, side, side)
+	}
 	if sp.Lucide != "" {
 		if ic, ok := lucideIcon(sp.Lucide); ok {
-			side := lucideSidePx(sp, scale)
+			side := squareSidePx(sp, scale)
 			pix := a.lr.draw(a.scratch, ic, side, lucideStroke(sp.Weight), sp.Fill)
 			a.scratch = pix[:0]
 			if a.putImage(e, SourceLucide, pix, side, side) {
@@ -638,7 +651,7 @@ func (a *Atlas) Prepare(c *ui.Context, id ID, color uint32) (ui.Flags, []byte) {
 		a.reap()
 	}
 	switch e.src {
-	case SourceImage, SourceLucide:
+	case SourceImage, SourceLucide, SourceBrand:
 		if a.tex == 0 {
 			return 0, nil
 		}

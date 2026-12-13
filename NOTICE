@@ -46,6 +46,10 @@ Third-party source copied into this repository:
   and Contributors; the icons derived from Feather are MIT, Copyright (c)
   2013-present Cole Bemis. Both licences are in third_party/lucide/LICENSE,
   and in every program that draws the icons as lucide.License.
+- icon/brand_outlines.go: Claude Code and Codex logo outlines from
+  github.com/lobehub/lobe-icons at 5034719d101444e1e5931831bdc1a858c9111f8a.
+  MIT License, Copyright (c) 2023 LobeHub (see icon/BRAND-LICENSE). The marks
+  belong to their respective owners.
 
 Native library bundled with applications that use the terminal (not part of
 the Go binary; built from source, not committed):

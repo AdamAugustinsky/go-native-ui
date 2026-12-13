@@ -91,7 +91,7 @@ func (s TextStyle) spec() struct{ Pt, Weight float32 } {
 //
 //	icon.Lucide("plus").In(icon.StyleHeadline, icon.ScaleLarge)
 func (s Spec) In(st TextStyle, sc Scale) Spec {
-	if s.Lucide != "" {
+	if s.Lucide != "" || s.brand != nil {
 		s.Pt, s.Weight, s.Scale = lucideSide(st, sc), st.Weight(), ScaleMedium
 		return s
 	}
