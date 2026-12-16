@@ -152,6 +152,33 @@ func TestDragRegions(t *testing.T) {
 	}
 }
 
+func TestTitlebarPressCanDismissPopup(t *testing.T) {
+	h := newHarness(t, 400, 300)
+	for _, tc := range []struct {
+		kind    OverlayKind
+		dismiss Dismissal
+		drag    bool
+	}{
+		{OverlayPopup, DismissMenu, false},
+		{OverlayPopup, DismissTransient, false},
+		{OverlayPopup, DismissApplication, true},
+		{OverlayTooltip, DismissMenu, true},
+	} {
+		h.frame(func(c *Context) {
+			c.NextSize(Px(400), Px(52))
+			c.Box(WindowDrag, "title")
+			c.NextOverlay(OverlayOpts{Dismiss: tc.dismiss})
+			c.BeginOverlay(1, tc.kind, [4]float32{10, 80, 20, 100}, PlaceBelow)
+			c.NextSize(Px(60), Px(20))
+			c.Box(0, "item")
+			c.EndOverlay()
+		})
+		if got := len(h.c.DragRegions(nil)) > 0; got != tc.drag {
+			t.Errorf("overlay %v dismissal %v: native drag = %v, want %v", tc.kind, tc.dismiss, got, tc.drag)
+		}
+	}
+}
+
 func TestPoolReserveNoGrowth(t *testing.T) {
 	build := func(n int) func(c *Context) {
 		return func(c *Context) {

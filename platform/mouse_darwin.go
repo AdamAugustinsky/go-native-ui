@@ -319,6 +319,20 @@ func (w *Window) addCursorRects() {
 	}
 }
 
+// StartWindowDrag gives AppKit the original mouseDown from a clickable
+// title once the pointer has crossed the drag threshold. Main thread.
+func (w *Window) StartWindowDrag() bool {
+	if w.win == 0 || w.drag.press == 0 || w.drag.active {
+		return false
+	}
+	dragInit()
+	if !leftButtonDown() {
+		return false
+	}
+	objc.Send1(w.win, selPerformWindowDrag, uintptr(w.drag.press))
+	return true
+}
+
 // SetDragRegions sets the window drag map (see DragRegion): a left press in a
 // drag area moves the window (and a double click does what the system's "double-click a window's title bar"
 // setting says) instead of reaching the app. Main thread; copies, and does

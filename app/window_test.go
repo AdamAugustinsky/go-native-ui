@@ -26,6 +26,33 @@ type fakeMacWindow struct {
 
 func (f *fakeMacWindow) SystemButtons() [4]float32 { return f.buttons }
 
+func (f *fakeMacWindow) StartWindowDrag() bool {
+	f.calls = append(f.calls, "drag")
+	return true
+}
+
+func TestTitlebarDragHandsOffOnlyTheOriginalPress(t *testing.T) {
+	a := &App{appObject: &appObject{}, UI: ui.New(nil), tr: newTranslator()}
+	w := &fakeMacWindow{}
+	in := &a.tr.in
+	request := func() {
+		a.UI.RequestWindowAction(ui.ActionDrag)
+		a.syncWindowFrom(w, w)
+	}
+	request() // the press ended between frames
+	in.SetButton(ui.ButtonLeft, true, 1)
+	request() // a new press
+	if len(w.calls) != 0 || !in.Down[ui.ButtonLeft] {
+		t.Fatal("started a drag without the original press")
+	}
+	in.ClearFrame()
+	request()
+	a.syncWindowFrom(w, w)
+	if len(w.calls) != 1 || w.calls[0] != "drag" || !in.Cancelled[ui.ButtonLeft] || in.Down[ui.ButtonLeft] {
+		t.Fatalf("handoff %v, down %v, cancelled %v", w.calls, in.Down, in.Cancelled)
+	}
+}
+
 // The window's state reaches the UI before each frame, and what a titlebar
 // asked for in the last one is carried out once.
 func TestWindowStateReachesTheUIAndRequestsReachTheWindow(t *testing.T) {

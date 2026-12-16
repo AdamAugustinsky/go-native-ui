@@ -573,6 +573,14 @@ func (a *App) syncWindowFrom(win windowSource, b buttonsSource) {
 		win.Minimize()
 	case ui.ActionToggleMaximise:
 		win.ToggleMaximize()
+	case ui.ActionDrag:
+		// Only the original press may move the window. A release or a
+		// new press can arrive between the request and this frame.
+		in := &a.tr.in
+		if d, ok := win.(interface{ StartWindowDrag() bool }); ok &&
+			in.Down[ui.ButtonLeft] && !in.Pressed[ui.ButtonLeft] && d.StartWindowDrag() {
+			in.Cancel(ui.ButtonLeft)
+		}
 	}
 	a.syncTitlebar(win)
 	deco := ui.Decorations{Client: win.ClientDecorations(), Maximized: win.Maximized()}

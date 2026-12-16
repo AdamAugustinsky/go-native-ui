@@ -33,6 +33,7 @@ type frameRegions struct {
 	drags   []DragRegion
 
 	modal, popup int
+	dismissible  int // top popup that needs outside presses before the window takes them
 	collecting   bool
 }
 
@@ -63,10 +64,13 @@ func (c *Context) PointerRegions(cursors []CursorRegion, drags []DragRegion) ([]
 func (c *Context) beginRegions() {
 	r := &c.regions
 	r.cursors, r.drags = r.cursors[:0], r.drags[:0]
-	r.modal, r.popup = -1, -1
+	r.modal, r.popup, r.dismissible = -1, -1, -1
 	for i := 0; i < c.nOvs; i++ {
 		if c.ovs[i].kind != OverlayTooltip {
 			r.popup = i
+		}
+		if o := &c.ovs[i]; o.kind == OverlayPopup && o.opts.Dismiss != DismissApplication && !o.avoided {
+			r.dismissible = i
 		}
 		if c.ovs[i].kind == OverlayModal {
 			r.modal = i
@@ -102,7 +106,9 @@ func (c *Context) collectRegions(id ID, r [4]float32) {
 			w.cursors = c.richCursors(w.cursors, b, r)
 		}
 	}
-	if c.nDragBoxes > 0 {
+	// Native window drags swallow mouse-down. A dismissible popup needs
+	// that press to close when the pointer is outside it.
+	if c.nDragBoxes > 0 && ov >= w.dismissible {
 		switch {
 		case b.flags&WindowDrag != 0:
 			w.drags = append(w.drags, DragRegion{Rect: r})

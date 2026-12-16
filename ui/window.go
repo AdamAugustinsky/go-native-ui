@@ -39,6 +39,8 @@ const (
 	ActionMinimise
 	// ActionToggleMaximise maximises the window, or restores it.
 	ActionToggleMaximise
+	// ActionDrag hands a held titlebar press over to the window manager.
+	ActionDrag
 )
 
 type windowState struct {
@@ -79,7 +81,27 @@ func (c *Context) SetWindowTitle(s string) { c.win.title = s }
 // WindowTitle is the title SetWindowTitle gave.
 func (c *Context) WindowTitle() string { return c.win.title }
 
-// RequestWindowAction asks the window to close, minimise or maximise, and
+// TitlebarClick lets a Clickable title open something on a click and move
+// the window on a drag. Plain background still uses WindowDrag, which
+// hands the initial press straight to the system. Call once per frame.
+func (c *Context) TitlebarClick(id ID) bool {
+	s := c.Signal(id)
+	if s.Dragging || s.Released {
+		dx, dy := s.DragDelta[0], s.DragDelta[1]
+		if t := c.DragThreshold(); dx*dx+dy*dy >= t*t {
+			if s.Dragging {
+				// A window drag can finish without a mouse-up. End the
+				// capture now, even if the pointer later comes back.
+				c.active[ButtonLeft] = 0
+				c.RequestWindowAction(ActionDrag)
+			}
+			return false
+		}
+	}
+	return s.Clicked || s.Activated
+}
+
+// RequestWindowAction asks the window to close, minimise, maximise or move, and
 // asks for a frame, in which the app carries it out (a titlebar's buttons
 // call it). The last request of a frame wins.
 func (c *Context) RequestWindowAction(a WindowAction) {
