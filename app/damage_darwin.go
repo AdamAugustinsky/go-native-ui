@@ -18,6 +18,7 @@ type damage struct {
 	epoch  uint32     // the renderer's epoch it was made in
 	serial uint64     // the texture writes seen so far (Renderer.TextureWrites)
 	writes []gpu.TextureWrite
+	stale  bool // a full frame went straight to the drawable
 
 	read     bool // the environment is read
 	off      bool // GNUI_DAMAGE=0: whole frames, as before D92
@@ -45,6 +46,7 @@ func (a *App) encodeFrame() bool {
 	// before a resize): the copy needs the back buffer's size. The back
 	// buffer keeps the previous frame, which the tracker compares with next.
 	if tw, th := gpu.TextureSize(f.Target); tw != f.W || th != f.H {
+		a.releaseDamage()
 		a.R.Encode(f.CmdBuf, f.Target, f.W, f.H, a.cfg.Clear, &a.list)
 		return true
 	}
@@ -70,7 +72,10 @@ func (a *App) encodeFrame() bool {
 	if !complete {
 		d.tr.Reset()
 	}
-	d.cur = d.tr.Frame(&a.list, f.W, f.H, a.cfg.Clear, epoch, d.writes)
+	if d.direct(d.tr.Frame(&a.list, f.W, f.H, a.cfg.Clear, epoch, d.writes)) {
+		a.R.Encode(f.CmdBuf, f.Target, f.W, f.H, a.cfg.Clear, &a.list)
+		return true
+	}
 	if !d.cur.Full {
 		d.Partial++
 	}
@@ -80,6 +85,18 @@ func (a *App) encodeFrame() bool {
 	}
 	a.R.EncodeDamaged(f.CmdBuf, f.Target, d.back, f.W, f.H, a.cfg.Clear, &a.list, &d.cur)
 	return true
+}
+
+// direct bypasses the full-window copy during a run of full frames. The
+// tracker follows the displayed list, so the first partial update after
+// that run must restore the entire back buffer, even for an empty diff.
+func (d *damage) direct(next gpu.Damage) bool {
+	bypass := next.Full && d.cur.Full
+	if d.stale && !next.Full {
+		next = gpu.Damage{Full: true}
+	}
+	d.cur, d.stale = next, bypass
+	return bypass
 }
 
 // checkDamage, in the GNUI_DAMAGE_CHECK mode, compares the back buffer of a
@@ -110,5 +127,6 @@ func (a *App) releaseDamage() {
 		a.R.ReleaseBackBuffer(d.back)
 		d.back = 0
 	}
+	d.cur, d.stale = gpu.Damage{}, false
 	d.ref, d.got = nil, nil
 }

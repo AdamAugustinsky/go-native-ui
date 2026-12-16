@@ -315,14 +315,14 @@ func (a *App) applyCommands() {
 }
 
 // shelve takes a panel off the loop (on) or puts it back. A shelved panel
-// keeps everything (its ui state, its last frame in the layer) and builds
-// and draws nothing: the loop does not wake for it, whatever is owed or
+// keeps its ui state and last frame in the layer. It builds and draws
+// nothing: apart from an optional memory trim, whatever is owed or
 // asked for (a wake, a timed frame) waits. Put back, it is visible: what is
 // owed, and a repaint, are drawn on its next frame slot.
 func (a *App) shelve(on bool) {
 	a.shelved = on
 	a.tr.in.Hidden = on
-	a.p.hide(on)
+	a.hide(on, platform.Now())
 	if !on {
 		a.p.invalidate()
 		// Draw at once, as the first frame after Open: a hidden window's

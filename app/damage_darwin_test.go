@@ -7,10 +7,28 @@ import (
 	"strings"
 	"testing"
 
+	"gonativeui/gpu"
 	"gonativeui/theme/rex"
 	"gonativeui/ui"
 	"gonativeui/widget"
 )
+
+func TestDirectFramesRestoreBackBuffer(t *testing.T) {
+	full := gpu.Damage{Full: true}
+	small := gpu.Damage{N: 1, Rects: [gpu.MaxDamageRects][4]int32{{1, 2, 3, 4}}}
+	for _, first := range []gpu.Damage{small, {}} {
+		var d damage
+		if d.direct(full) || !d.direct(full) || !d.direct(full) {
+			t.Fatal("expected initial back buffer draw followed by direct frames")
+		}
+		if d.direct(first) || !d.cur.Full {
+			t.Fatalf("old back buffer used after direct drawing: %+v", d.cur)
+		}
+		if d.direct(small) || d.cur != small {
+			t.Fatalf("partial updates did not resume: %+v", d.cur)
+		}
+	}
+}
 
 // A real window draws partial frames (D92) through the frame loop, and each
 // one, once drawn, has the pixels of the same frame drawn whole

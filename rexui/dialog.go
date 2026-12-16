@@ -286,7 +286,7 @@ func (d *Dialog) Action(label string, v ButtonVariant) bool {
 		d.onAct = true
 	}
 	chosen := Button(k, label, ButtonOpts{Variant: v, Size: DialogLook.ButtonSize}).Clicked
-	if def && !chosen && !k.Disabled() && !d.onAct && !c.TextFieldFocused() && c.OverlayTopmost(d.okey) && c.TakeKey(ui.KeyEnter, 0) {
+	if def && !chosen && !k.Disabled() && !d.onAct && !c.TextFieldFocused() && c.OverlayTopmost(d.okey) && takeDialogReturn(c) {
 		chosen = true
 	}
 	if chosen {
@@ -294,6 +294,20 @@ func (d *Dialog) Action(label string, v ButtonVariant) bool {
 		c.RequestFrame()
 	}
 	return chosen
+}
+
+// A held Return can still be repeating when the next confirmation
+// appears. Like a focused button, the default needs a fresh key press.
+func takeDialogReturn(c *ui.Context) bool {
+	for i := range c.KeyCount() {
+		if ev, claimed := c.KeyAt(i); !claimed && ev.Down && ev.Code == ui.KeyEnter && ev.Mods == 0 {
+			c.ClaimKey(i)
+			if !ev.Repeat {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // EndDialog ends the dialog and applies Escape.

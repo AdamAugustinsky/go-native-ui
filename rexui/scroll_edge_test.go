@@ -182,6 +182,49 @@ func TestScrollViewScrollEdge(t *testing.T) {
 	}
 }
 
+// A custom transcript has a hard pocket and a hairline together. It
+// remains clear at the top of an active window and respects the pane tint.
+func TestHardScrollEdge(t *testing.T) {
+	const tint = uint32(0x778899FF)
+	for _, reduce := range []bool{false, true} {
+		sys := theme.SystemValues{Known: true, Settings: theme.Settings{ReduceTransparency: reduce}}
+		scrolled := false
+		g := newRig(t, theme.Dark, &sys, func(g *rig) {
+			rexui.HardScrollEdge(g.k, ui.HashString(0, "edge"), float32(g.w), g.k.Pt(52), tint, scrolled)
+		})
+		g.settle()
+		top := g.k.Pt(52)
+		if _, ok := edgeColor(g, top); ok {
+			t.Error("unexpected pocket at rest")
+		}
+		g.in.Focused = false
+		g.settle()
+		if _, ok := edgeColor(g, top); !ok {
+			t.Error("missing inactive pocket")
+		}
+		g.in.Focused, scrolled = true, true
+		g.settle()
+		if !edgeQuad(g, top, tint) {
+			t.Error("the pocket lost its tint")
+		}
+		blur, ok := edgeBlur(g, top)
+		want := rexui.ScrollEdgeLook.Hard.Backdrop(g.k)
+		want.Tint = tint
+		if ok == reduce || (ok && blur != want) {
+			t.Errorf("reduce transparency %v: unexpected blur %+v", reduce, blur)
+		}
+		hairline := false
+		for _, q := range g.list.Quads {
+			if q.Rect[1] == top && q.Rect[3] == top+g.k.Theme().Window.ScrollEdge.Line && q.Color[0] == rexui.ScrollEdgeLook.Line.RGBA(g.k.Theme()) {
+				hairline = true
+			}
+		}
+		if !hairline {
+			t.Error("no hairline below the hard pocket")
+		}
+	}
+}
+
 // Under Reduce Transparency the scroll edge is opaque, nothing of the
 // content showing, in light and dark, key and inactive: the material's fill
 // at rest, the measured pocket's (Under) with rows under it, not a blur.

@@ -119,6 +119,20 @@ func TestDialogReturnChoosesTheDefault(t *testing.T) {
 	}
 }
 
+func TestDialogHeldReturnDoesNotConfirm(t *testing.T) {
+	g, h := newDialogRig(t, theme.Light)
+	g.c.SetFocus(0)
+	g.in.PushKey(ui.KeyEvent{Code: ui.KeyEnter, Down: true, Repeat: true})
+	g.frameNs(16_666_667)
+	if !h.open || h.save != 0 {
+		t.Fatal("held Return accepted a new confirmation")
+	}
+	g.key(ui.KeyEnter, 0)
+	if h.open || h.save != 1 {
+		t.Fatal("fresh Return did not confirm")
+	}
+}
+
 func TestDialogClosedBuildsNothing(t *testing.T) {
 	h := &dialogHarness{}
 	g := newRig(t, theme.Light, nil, h.build)

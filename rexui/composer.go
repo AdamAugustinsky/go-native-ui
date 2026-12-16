@@ -51,6 +51,10 @@ type ComposerAttachment struct {
 	// Name is the file's name: the chip's text and, with "Remove ", the
 	// accessible name of its button.
 	Name string
+	// Detail opts into a two-line preview with a larger thumbnail and remove
+	// target. Color tints the fallback file icon when there is no thumbnail.
+	Detail string
+	Color  Tint
 	// Thumb is the thumbnail in the kit's image cache (Kit.SetImages); the
 	// zero Handle shows the file icon instead.
 	Thumb img.Handle
@@ -328,6 +332,9 @@ func (s *ComposerState) Release() {
 
 // ComposerOpts are a composer's options, passed by value.
 type ComposerOpts struct {
+	// Glass uses the measured macOS accessory capsule over opaque content.
+	// Other composers keep the standard text-field fill and outline.
+	Glass bool
 	// Attachments are the chips of the attachments row, above the text.
 	Attachments []ComposerAttachment
 	// Sending: a send is in flight. The send button shows a spinner and
@@ -466,6 +473,37 @@ var ComposerLook = ComposerRecipe{
 	Chip: Of(theme.Fill2), ChipText: Of(theme.Label), ChipRemove: Of(theme.Label2), ChipRemoveHot: Of(theme.Label),
 }
 
+// BeginComposerBar opens the surface shared by Composer and controls that
+// replace the editor, such as a recording bar. The caller sets the layout,
+// size and semantics first, then closes the bar with k.Context().Pop().
+// The returned fill is also the background of an opaque hosted editor.
+func BeginComposerBar(k *base.Kit, key ui.Key, flags ui.Flags, glass bool, v base.Visual) (ui.ID, uint32) {
+	c, r := k.Context(), k.Theme()
+	rc := &ComposerLook
+	radius := pt(k.Scale(), rc.Radius)
+	fill, rim, line := rc.Fill.RGBA(r), rc.Border.RGBA(r), pt(k.Scale(), rc.BorderW)
+	if glass {
+		// The editor is drawn over the conversation, above the native
+		// materials layer. Use the same resolved glass as a toolbar control.
+		fill, _, rim = ButtonRecipes[ButtonToolbar].Colors(r, v)
+		line = r.Lines.Hairline
+		if r.Settings.IncreaseContrast {
+			rim = r.Colors[theme.Label2]
+		}
+	}
+	c.NextBG(fill)
+	c.NextBorder(rim, line)
+	c.NextRadius(radius)
+	id := c.BoxKeyed(ui.DrawBackground|ui.DrawBorder|flags, key, nil)
+	c.Push(id)
+	if glass && !v.Inactive && !v.Disabled && !r.Settings.ReduceTransparency && !r.Settings.IncreaseContrast {
+		if hl := ButtonRecipes[ButtonToolbar].Highlight.RGBA(r); hl&0xff != 0 {
+			innerRim(k, id, hl, radius, ui.SideBottom)
+		}
+	}
+	return id, fill
+}
+
 // hasContent reports whether b holds anything but white space.
 func hasContent(b []byte) bool {
 	for _, c := range b {
@@ -538,9 +576,6 @@ func Composer(k *base.Kit, label string, st *ComposerState, o ComposerOpts) Comp
 
 	// the field
 	pad := pt(sc, rc.Pad)
-	c.NextBG(rc.Fill.RGBA(r))
-	c.NextBorder(rc.Border.RGBA(r), pt(sc, rc.BorderW))
-	c.NextRadius(pt(sc, rc.Radius))
 	c.NextAxis(ui.AxisY)
 	c.NextCross(ui.CrossStart)
 	c.NextGap(pt(sc, rc.AttachGap))
@@ -548,13 +583,13 @@ func Composer(k *base.Kit, label string, st *ComposerState, o ComposerOpts) Comp
 	k.ApplySize(ui.Pct(1), ui.Children(1))
 	c.NextRole(ui.RoleGroup)
 	c.NextSemName(display)
-	flags := ui.DrawBackground | ui.DrawBorder
+	var flags ui.Flags
 	if !disabled {
 		flags |= ui.Clickable
 	}
-	field := c.BoxKeyed(flags, key, nil)
+	inactive := notKey || look&base.LookInactive != 0
+	field, fill := BeginComposerBar(k, key, flags, o.Glass, base.Visual{Inactive: inactive, Disabled: disabled})
 	sig.ID = field
-	c.Push(field)
 
 	// the attachments row
 	if attached {
@@ -573,7 +608,6 @@ func Composer(k *base.Kit, label string, st *ComposerState, o ComposerOpts) Comp
 	var drawn base.FieldSignal
 	var ti base.TextInput
 	var ringVisual base.Visual
-	inactive := notKey || look&base.LookInactive != 0
 	switch {
 	case hosted:
 		var fx ui.Size
@@ -581,7 +615,7 @@ func Composer(k *base.Kit, label string, st *ComposerState, o ComposerOpts) Comp
 			fx = k.Fixed(rc.ExpandedMinH)
 			k.NextHeight(fx)
 		}
-		st.ed.SetColors(rc.Text.RGBA(r), rc.Fill.RGBA(r)) // Windows: the editor's window fills its box
+		st.ed.SetColors(rc.Text.RGBA(r), fill) // Windows: the editor's window fills its box
 		ns = k.NativeEditor(st.ed, label)
 		editorPx := st.ed.Height() * sc // after the editor took its signals: this frame's
 		if fx.Value > 0 {
@@ -1033,16 +1067,28 @@ func composerAttachments(k *base.Kit, fieldKey ui.Key, list []ComposerAttachment
 	removed = -1
 	font := r.Sizes[theme.SizeRegular].Font.Font
 	rowKey := ui.KeyN(fieldKey, 0xA7)
-	chipH := pt(sc, rc.ChipH)
-	c.NextAxis(ui.AxisX)
-	c.NextCross(ui.CrossCenter)
+	// Narrow composers stack previews so both names and remove buttons
+	// remain visible. More than two scroll vertically within the same band.
+	bounds := c.RectOf(rowKey)
+	width := bounds[2] - bounds[0]
+	stack := len(list) > 1 && list[0].Detail != "" && width > 0 && width < pt(sc, 440)
+	const previewH = 46
+	flags := ui.ScrollX | ui.Clip
+	if stack {
+		flags = ui.ScrollY | ui.Clip
+		c.NextAxis(ui.AxisY)
+		c.NextSize(ui.Pct(1), ui.Px(2*pt(sc, previewH)+pt(sc, rc.ChipGap)+pt(sc, rc.AttachPad/2)))
+	} else {
+		c.NextAxis(ui.AxisX)
+		c.NextCross(ui.CrossCenter)
+		c.NextSize(ui.Pct(1), ui.Children(1))
+		c.NextScrollFade(r.Space.S24)
+	}
 	c.NextGap(pt(sc, rc.ChipGap))
 	c.NextPadding(pt(sc, rc.AttachPad), pt(sc, rc.AttachPad/2), pt(sc, rc.AttachPad), 0)
-	c.NextSize(ui.Pct(1), ui.Children(1))
 	c.NextRole(ui.RoleList)
 	c.NextSemName(str.Attachments)
-	c.NextScrollFade(r.Space.S24)                      // its end fades while more chips follow (D105)
-	row := c.BoxKeyed(ui.ScrollX|ui.Clip, rowKey, nil) // a row longer than the field scrolls sideways
+	row := c.BoxKeyed(flags, rowKey, nil)
 	c.Push(row)
 	for i := range list {
 		a := &list[i]
@@ -1050,38 +1096,88 @@ func composerAttachments(k *base.Kit, fieldKey ui.Key, list []ComposerAttachment
 		if a.ID != 0 { // the chip is its attachment's, wherever it sits in the row
 			ck = ui.KeyN(ui.KeyN(rowKey, 0xA8), a.ID)
 		}
+		chipH, thumb, side := pt(sc, rc.ChipH), pt(sc, rc.Thumb), pt(sc, rc.RemoveSize)
+		gap, left, right, radius := pt(sc, rc.ChipGap/2), pt(sc, rc.ChipPad), pt(sc, 3), chipH/2
 		nameW := theme.Snap(min(ui.CeilText(k.TextWidth(font, a.Name)), pt(sc, rc.ChipMaxW)))
+		if a.Detail != "" {
+			chipH, thumb, side = pt(sc, previewH), pt(sc, 30), pt(sc, 22)
+			gap, right, radius = pt(sc, 6), pt(sc, 6), pt(sc, 10)
+			nameW = max(nameW, min(pt(sc, rc.ChipMaxW), ui.CeilText(k.TextWidth(r.Styles[theme.StyleCaption1].Font, a.Detail))))
+			// Keep the remove target in view even inside a narrow split pane.
+			if width > 0 {
+				room := max(width-2*pt(sc, rc.AttachPad)-left-right-2*gap-thumb-side, pt(sc, 24))
+				if stack {
+					nameW = room
+				} else {
+					nameW = min(nameW, room)
+				}
+			}
+			c.NextSemValueBytes(base.StrBytes(a.Detail))
+		}
 		c.NextBG(rc.Chip.RGBA(r))
-		c.NextRadius(chipH / 2)
+		c.NextRadius(radius)
 		c.NextAxis(ui.AxisX)
 		c.NextCross(ui.CrossCenter)
-		c.NextGap(pt(sc, rc.ChipGap/2))
-		c.NextPadding(pt(sc, rc.ChipPad), 0, pt(sc, 3), 0)
+		c.NextGap(gap)
+		c.NextPadding(left, 0, right, 0)
 		c.NextSize(ui.Children(1), ui.Px(chipH))
 		c.NextRole(ui.RoleListItem)
 		c.NextSemName(a.Name)
 		c.NextSemPos(i, len(list))
 		chip := c.BoxKeyed(ui.DrawBackground, ck, nil)
 		c.Push(chip)
-		thumb := pt(sc, rc.Thumb)
 		if a.Thumb != 0 {
 			c.NextSize(ui.Px(thumb), ui.Px(thumb))
 			k.Image(uint64(i), a.Thumb, ui.FitFill, pt(sc, 4), "")
+		} else if a.Detail != "" {
+			col := r.Colors[theme.Accent]
+			if a.Color != (Tint{}) {
+				col = a.Color.RGBA(r)
+			}
+			c.NextSize(ui.Px(thumb), ui.Px(thumb))
+			c.NextBG(theme.WithAlpha(col, 0.13))
+			c.NextRadius(pt(sc, 7))
+			c.NextAxis(ui.AxisY)
+			c.NextCross(ui.CrossCenter)
+			c.NextJustify(ui.JustifyCenter)
+			c.Push(c.BoxKeyed(ui.DrawBackground, ui.KeyN(ck, 3), nil))
+			k.Icon(icon.File, col)
+			c.Pop()
 		} else {
 			k.Icon(icon.File, rc.ChipRemove.RGBA(r))
 		}
-		c.NextSize(ui.Px(nameW), ui.Px(chipH))
+		titleH := chipH
+		if a.Detail != "" {
+			c.NextSize(ui.Px(nameW), ui.Children(1))
+			c.NextAxis(ui.AxisY)
+			c.NextGap(pt(sc, 2))
+			c.Push(c.BoxKeyed(0, ui.KeyN(ck, 4), nil))
+			titleH = r.Styles[theme.StyleBody].Line
+		}
+		c.NextSize(ui.Px(nameW), ui.Px(titleH))
 		c.NextFont(font)
 		c.NextTextColor(rc.ChipText.RGBA(r))
 		c.NextTextCut(ui.CutMiddle) // a file's name keeps its extension (D105)
 		if nid := c.BoxKeyed(ui.DrawText, ui.KeyN(ck, 1), base.StrBytes(a.Name)); c.Truncated(nid) {
 			Tooltip(k, chip, a.Name) // the whole name, only when it was cut
 		}
+		if a.Detail != "" {
+			d := &r.Styles[theme.StyleCaption1]
+			c.NextSize(ui.Px(nameW), ui.Px(d.Line))
+			c.NextFont(d.Font)
+			c.NextTextColor(r.Colors[theme.Label2])
+			c.BoxKeyed(ui.DrawText|ui.EllipsisOverflowX, ui.KeyN(ck, 5), base.StrBytes(a.Detail))
+			c.Pop()
+		}
 		// the remove button
 		rk := ui.KeyN(ck, 2)
 		v := k.VisualOf(rk, base.HoverOn)
 		col := mix(rc.ChipRemove.RGBA(r), rc.ChipRemoveHot.RGBA(r), v.Hot)
-		side := pt(sc, rc.RemoveSize)
+		removeFlags := k.InteractFlags(base.HoverOn)
+		if a.Detail != "" {
+			c.NextBG(theme.WithAlpha(r.Colors[theme.Label], 0.06+0.08*v.Hot))
+			removeFlags |= ui.DrawBackground
+		}
 		c.NextSize(ui.Px(side), ui.Px(side))
 		c.NextAxis(ui.AxisX)
 		c.NextCross(ui.CrossCenter)
@@ -1089,12 +1185,17 @@ func composerAttachments(k *base.Kit, fieldKey ui.Key, list []ComposerAttachment
 		c.NextRadius(side / 2)
 		c.NextRole(ui.RoleButton)
 		c.NextSemNameBytes(c.Fmt().Str(str.Remove).Byte(' ').Str(a.Name).Bytes())
-		rm := c.BoxKeyed(k.InteractFlags(base.HoverOn), rk, nil)
+		rm := c.BoxKeyed(removeFlags, rk, nil)
 		c.Push(rm)
 		if f, disp := k.Icons().Prepare(c, icon.Close, col); f != 0 {
 			c.BoxKeyed(f, ui.KeyN(rk, 1), disp)
 		}
 		k.FocusRing(rm, v, side/2)
+		if c.Focused(rm) && c.FocusVisible() {
+			cr := c.Rect(chip)
+			x, y := c.Scroll(row)
+			c.ScrollIntoView(row, [4]float32{cr[0] - bounds[0] + float32(x), cr[1] - bounds[1] + float32(y), cr[2] - bounds[0] + float32(x), cr[3] - bounds[1] + float32(y)})
+		}
 		c.Pop()
 		c.Pop()
 		if !k.Disabled() && k.SignalOf(rm).Clicked {

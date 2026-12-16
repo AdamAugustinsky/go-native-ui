@@ -539,9 +539,16 @@ func (c *Context) strip(l *gpu.DrawList, b *box, clip [4]float32) {
 // curve gives the shape quad q the continuous corners the theme asks for
 // (Theme.ContinuousCorners).
 func (c *Context) curve(q *gpu.Quad) {
-	if c.Theme.ContinuousCorners && q.Radii != [4]float32{} {
-		q.Tex = gpu.ShapeContinuous
+	if !c.Theme.ContinuousCorners || q.Radii == [4]float32{} {
+		return
 	}
+	// A full-radius shape is a circle or capsule. A superellipse here
+	// would square off traffic lights, badges and toolbar platters.
+	r := q.Radii[0]
+	if q.Radii == [4]float32{r, r, r, r} && 2*r >= min(q.Rect[2]-q.Rect[0], q.Rect[3]-q.Rect[1]) {
+		return
+	}
+	q.Tex = gpu.ShapeContinuous
 }
 
 // emitImage draws b's image centred in the padded rectangle (or placed by

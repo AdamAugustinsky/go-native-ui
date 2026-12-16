@@ -2,10 +2,52 @@ package img
 
 import (
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestTrimCold(t *testing.T) {
+	c, g := newTestCache(t, Options{})
+	keys, data := thumbs(t, 5, 320, 320)
+	keys[3].W, keys[3].H = 64, 64 // a shared page
+	var hs [4]Handle
+	settle(t, c, func() {
+		for i := range hs {
+			hs[i], _ = c.Request(keys[i], Bytes(data[i]))
+		}
+	})
+	lease := newBlockingLease(data[4])
+	release := sync.OnceFunc(func() { close(lease.open) })
+	t.Cleanup(release)
+	pending, _ := c.Request(keys[4], Leased(lease))
+	<-lease.started
+	c.Poll()
+	c.Use(hs[1]) // used last frame
+	c.Poll()
+	c.Use(hs[2]) // still visible
+	before := c.Stats()
+	c.TrimCold()
+	after := c.Stats()
+	t.Logf("GPU bytes %d → %d, spare bytes %d → %d", before.GPUBytes, after.GPUBytes, before.SpareBytes, after.SpareBytes)
+	if before.GPUBytes-after.GPUBytes != 320*320*4 || g.frees != 1 || before.SpareBytes == 0 || after.SpareBytes != 0 {
+		t.Fatalf("unexpected trim: before %+v, after %+v", before, after)
+	}
+	if _, _, ok := c.Get(keys[0]); ok {
+		t.Error("cold image still resident")
+	}
+	for _, h := range hs[1:] {
+		if c.State(h) != Ready {
+			t.Errorf("trim dropped a recent image or atlas thumbnail: %v", h)
+		}
+	}
+	release()
+	settle(t, c, func() { c.Use(pending) })
+	if c.State(pending) != Ready || lease.released.Load() != 1 {
+		t.Error("pending decode did not finish after a trim")
+	}
+}
 
 func TestAtlasSmallFirstPageAndStableRegions(t *testing.T) {
 	c, g := newTestCache(t, Options{})

@@ -303,6 +303,39 @@ func TestDamageOfOneGlyph(t *testing.T) {
 	}
 }
 
+// Two small changes at opposite ends of a transcript still leave the
+// middle intact. Moving all the glyphs is a different workload.
+func TestDamageDistinguishesScrollingFromDistantEdits(t *testing.T) {
+	var tr DamageTracker
+	var l DrawList
+	for i := range 1000 {
+		x, y := float32(i%50*14), float32(i/50*18)
+		l.Add(solid(x, y, x+8, y+12, 0x202020FF))
+	}
+	next := func() Damage { return tr.Frame(&l, 1200, 800, [4]float32{}, 0, nil) }
+	next()
+	l.Quads[0].Color[0] ^= 0xff00
+	l.Quads[999].Color[0] ^= 0xff00
+	if d := next(); d.Full || d.N != 2 {
+		t.Fatalf("distant edits: %+v", d)
+	}
+	l.Quads = append([]Quad{solid(0, 700, 10, 714, 0xFFFFFFFF)}, l.Quads...)
+	l.Quads[1000].Color[0] ^= 0xff00
+	if d := next(); d.Full || d.N != 2 {
+		t.Fatalf("insertion and distant edit: %+v", d)
+	}
+	for i := range l.Quads {
+		l.Quads[i].Rect[1] += 7
+		l.Quads[i].Rect[3] += 7
+	}
+	if d := next(); !d.Full {
+		t.Fatalf("scroll: %+v", d)
+	}
+	if d := next(); !d.Empty() {
+		t.Fatalf("stopped scrolling: %+v", d)
+	}
+}
+
 // The bounds are the vertex stage's (shaders: vs_main) rounded out.
 func TestQuadBoundsFollowTheVertexStage(t *testing.T) {
 	for _, c := range []struct {

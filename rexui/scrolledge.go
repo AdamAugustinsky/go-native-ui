@@ -109,23 +109,44 @@ func scrollEdge(k *base.Kit, v *base.ScrollView, line bool, under *[3]float32) {
 	if v.TopInset <= 0 {
 		return
 	}
-	c, r := k.Context(), k.Theme()
+	c := k.Context()
 	// a table's header in the pocket keeps the bar at rest, as Finder's
 	// does (#262626 over its #1E1E1E rows in dark)
 	_, sy := c.Scroll(v.Inner)
-	if line && !theme.ScrollEdgeVisible(sy > 0.5, !k.Inactive()) {
+	or := c.Rect(v.Outer)
+	drawScrollEdge(k, c.KeyOf(v.Outer), or[2]-or[0], v.TopInset, sy > 0.5, !line, line, under, 0)
+}
+
+// HardScrollEdge draws the AppKit toolbar pocket over custom scrolling
+// content. Build it after the content and before the toolbar. The bar and
+// its hairline show when scrolled or inactive, from the parent's top to
+// top pixels. A nonzero tint matches the blur to a custom pane colour.
+func HardScrollEdge(k *base.Kit, key ui.Key, w, top float32, tint uint32, scrolled bool) {
+	drawScrollEdge(k, key, w, top, scrolled, true, true, nil, tint)
+}
+
+func drawScrollEdge(k *base.Kit, key ui.Key, w, top float32, scrolled, hard, line bool, under *[3]float32, tint uint32) {
+	if w <= 0 || top <= 0 || line && !theme.ScrollEdgeVisible(scrolled, !k.Inactive()) {
 		return
 	}
+	c, r := k.Context(), k.Theme()
 	rc := &ScrollEdgeLook
 	bar := rc.Bar.RGBA(r)
 	if k.Inactive() {
 		bar = rc.BarInactive.RGBA(r)
 	}
 	switch {
-	case sy > 0.5: // content under it: the blur, or the colour it averages to, opaque
-		bar = scrollEdgeUnder(k, v.TopInset, under)
+	case scrolled: // content under it: the blur, or the colour it averages to, opaque
+		bar = scrollEdgeUnder(k, top, under)
+		if tint != 0 {
+			bar = tint | 0xFF
+		}
 		if !r.Settings.ReduceTransparency {
-			c.NextBackdrop(scrollEdgeBlur(k, !line))
+			blur := scrollEdgeBlur(k, hard)
+			if tint != 0 {
+				blur.Tint = tint
+			}
+			c.NextBackdrop(blur)
 		}
 	case r.Settings.ReduceTransparency: // the material's opaque fill
 		m := r.Material(theme.MatScrollEdge)
@@ -135,15 +156,12 @@ func scrollEdge(k *base.Kit, v *base.ScrollView, line bool, under *[3]float32) {
 		}
 		bar = r.Colors[role] | 0xFF
 	}
-	or := c.Rect(v.Outer)
-	w := or[2] - or[0]
-	key := c.KeyOf(v.Outer)
-	theme.At(c, 0, 0, w, v.TopInset)
+	theme.At(c, 0, 0, w, top)
 	c.NextBG(bar)
 	c.NextAuditExempt(ui.AuditCovered.Mask()) // the content scrolls under it on purpose
 	c.BoxKeyed(ui.DrawBackground|base.Floating, ui.KeyN(key, 6100), nil)
 	if line {
-		theme.At(c, 0, v.TopInset, w, r.Window.ScrollEdge.Line)
+		theme.At(c, 0, top, w, r.Window.ScrollEdge.Line)
 		c.NextBG(rc.Line.RGBA(r))
 		c.BoxKeyed(ui.DrawBackground|base.Floating, ui.KeyN(key, 6101), nil)
 	}

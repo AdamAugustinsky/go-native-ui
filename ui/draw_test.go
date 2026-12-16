@@ -512,3 +512,21 @@ func TestContinuousCornersAreAskedFor(t *testing.T) {
 		}
 	}
 }
+
+func TestContinuousCornersKeepCirclesAndCapsulesRound(t *testing.T) {
+	h := newHarness(t, 200, 100)
+	h.c.Theme.ContinuousCorners = true
+	h.frame(func(c *Context) {
+		for _, w := range []float32{14, 100} {
+			c.NextSize(Px(w), Px(14))
+			c.NextRadius(7)
+			c.NextBG(0x00FF00FF)
+			c.NextBorder(0x000000FF, 1)
+			c.Box(DrawBackground|DrawBorder, "capsule")
+		}
+	})
+	qs := quadsOf(h)
+	if len(qs) != 2 || qs[0].Tex != 0 || qs[1].Tex != 0 {
+		t.Fatalf("circle and pill should use circular arcs: %v", qs)
+	}
+}

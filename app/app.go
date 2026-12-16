@@ -173,11 +173,13 @@ type App struct {
 	paste pasteSlot // the answer to RequestPaste for an image or files (paste.go)
 
 	wakeAt      int64 // platform.Now at which the UI wants a frame although nothing animates (ui.Context.WakeAfter); 0 = none
-	chromeDark  bool  // the mode last given to Win.SetDarkChrome
-	chromeSet   bool  // SetDarkChrome was called
-	resized     bool  // a resize since the last build
-	settle      bool  // the frame being built is the first after a resize (see owed)
-	more        bool  // the last frame left a repaint owed (animation, input to settle)
+	trimAt      int64 // one deadline per hidden interval, cancelled on show
+	trimHidden  func()
+	chromeDark  bool // the mode last given to Win.SetDarkChrome
+	chromeSet   bool // SetDarkChrome was called
+	resized     bool // a resize since the last build
+	settle      bool // the frame being built is the first after a resize (see owed)
+	more        bool // the last frame left a repaint owed (animation, input to settle)
 	scriptFrame int
 	scriptDone  bool
 
@@ -517,6 +519,7 @@ func (a *App) close() {
 // surface, as it waits for the frames in flight.
 func (a *App) closeWin() {
 	a.forget() // out of the app's windows (window.go)
+	a.trimAt, a.trimHidden = 0, nil
 	r := retiredWin{a.Win, a.Surf, a.ownTex}
 	a.ownTex = nil
 	if a.R != nil {
@@ -683,10 +686,36 @@ func (a *App) waitTimeout(now int64) int64 {
 	return t
 }
 
+// SetHiddenTrim opts this window into returning unused memory after five
+// seconds continuously hidden. The loop releases its back buffer and calls
+// f once on the UI thread between frames. Register in Init, or pass nil
+// to disable. Losing focus alone does not schedule a trim.
+func (a *App) SetHiddenTrim(f func()) {
+	a.trimHidden = f
+	if f == nil {
+		a.trimAt = 0
+	}
+}
+
+func (a *App) hide(hidden bool, now int64) {
+	if hidden != a.p.hidden {
+		a.trimAt = 0
+		if hidden && a.trimHidden != nil && a.bench == nil {
+			a.trimAt = now + 5e9
+		}
+	}
+	a.p.hide(hidden)
+}
+
 // turn is the loop's step after Wait's events were handled, at now: a due
 // wake (held while the window is hidden), then the pacer's verdict. It requests a frame if the pacer says so
 // and reports whether to draw now.
 func (a *App) turn(now int64) (draw bool) {
+	if a.trimAt != 0 && now >= a.trimAt {
+		a.trimAt = 0
+		a.releaseDamage()
+		a.trimHidden()
+	}
 	if a.shelved {
 		return false // a hidden panel builds nothing (shelve)
 	}
@@ -713,10 +742,16 @@ func (a *App) turn(now int64) (draw bool) {
 // A hidden window does not wake for the UI's timed requests (a caret blink,
 // a spinner's next step): nothing would be drawn.
 func (a *App) timeout(now int64) int64 {
-	if a.shelved && a.bench == nil {
-		return -1 // nothing to draw until Show
+	t := int64(-1)
+	if a.trimAt != 0 {
+		t = max(a.trimAt-now, 0)
 	}
-	t := a.p.timeout(now)
+	if a.shelved && a.bench == nil {
+		return t // nothing to draw until Show
+	}
+	if d := a.p.timeout(now); d >= 0 && (t < 0 || d < t) {
+		t = d
+	}
 	if a.wakeAt != 0 && !a.p.hidden { // the UI asked for a frame at a time (WakeAfter)
 		if d := max(a.wakeAt-now, 0); t < 0 || d < t {
 			t = d
@@ -759,7 +794,7 @@ func (a *App) onEvent(e *platform.Event) {
 		// (pacer); shown again, what was skipped is owed. A bench draws
 		// regardless: it measures frames, and a machine with its display
 		// asleep reports the window covered.
-		a.p.hide(a.tr.in.Hidden && a.bench == nil)
+		a.hide(a.tr.in.Hidden && a.bench == nil, e.Time)
 		if !a.tr.in.Hidden {
 			a.p.invalidate()
 		}

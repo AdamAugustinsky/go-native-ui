@@ -657,6 +657,32 @@ func (c *Cache) nextEviction() uint64 {
 // last: it is in view.
 func (c *Cache) inUse(e *entry) bool { return e.lastUse+1 >= c.frame }
 
+// TrimCold releases stand-alone images unused for the last two frames
+// and spare decode buffers. Keep shared atlas pages (small thumbnails and
+// icons), queued uploads and unfinished jobs. Call on the renderer's thread
+// between frames, for example when the window has been hidden for a while.
+func (c *Cache) TrimCold() {
+	if c.closed {
+		return
+	}
+	for i := c.tail; i >= 0; {
+		e := &c.ents[i]
+		if c.inUse(e) {
+			break
+		}
+		prev := e.prev // eviction can remove this entry from the LRU
+		if e.stage == stGPU && e.page < 0 && !c.animBusy(i) {
+			c.evictGPU(i)
+			if e.stage == stCPU { // an animation retained its frame and decoder
+				c.remove(i)
+				c.st.EvictedCPU++
+			}
+		}
+		i = prev
+	}
+	c.bufs.drain(c.fr)
+}
+
 // evictGPU takes entry i off the GPU. Its pixels stay if it has them in
 // memory; otherwise the entry goes.
 func (c *Cache) evictGPU(i int32) {

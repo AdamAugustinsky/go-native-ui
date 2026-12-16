@@ -39,6 +39,9 @@ const (
 	// TextMono is 13/16 SF Mono: code.
 	TextMono
 
+	// TextToolbarTitle is the 15/19 bold title of a unified toolbar.
+	TextToolbarTitle
+
 	// NumTextStyles is the number of label styles.
 	NumTextStyles
 )
@@ -49,7 +52,7 @@ var TextStyles = [NumTextStyles]theme.TextStyle{
 	TextCallout: theme.StyleCallout, TextSubheadline: theme.StyleSubheadline, TextFootnote: theme.StyleFootnote,
 	TextCaption: theme.StyleCaption1, TextCaption2: theme.StyleCaption2,
 	TextTitle3: theme.StyleTitle3, TextTitle2: theme.StyleTitle2, TextTitle1: theme.StyleTitle1,
-	TextLargeTitle: theme.StyleLargeTitle, TextMono: theme.StyleMono,
+	TextLargeTitle: theme.StyleLargeTitle, TextMono: theme.StyleMono, TextToolbarTitle: theme.StyleToolbarTitle,
 }
 
 // LabelOpts are a label's options, passed by value. The zero value is body

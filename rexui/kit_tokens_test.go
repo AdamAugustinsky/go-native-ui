@@ -82,6 +82,32 @@ func TestToastStackIconAction(t *testing.T) {
 	}
 }
 
+// The fill and divider must reach the pane's current edge on every frame
+// of a sidebar transition, including the first frame after it reappears.
+func TestFlatPaneTracksCurrentBounds(t *testing.T) {
+	const fill, line = 0x136740ff, 0x304055ff
+	key := ui.HashString(0, "sidebar")
+	flat := rexui.FlatPane{Fill: rexui.OfRGBA(fill), Line: rexui.OfRGBA(line), Sides: ui.SideRight}
+	var width float32
+	g := openRig(t, theme.Light, nil, func(g *rig) {
+		g.k.NextSize(ui.Px(width), ui.Px(250))
+		pc := rexui.BeginPaneCard(g.k, rexui.PaneCardOpts{Key: key, Flat: &flat})
+		rexui.EndPaneCard(g.k, &pc)
+	})
+	for _, width = range []float32{260, 140, 48, 185, 260} {
+		g.frame()
+		r := g.c.RectOf(key)
+		var filled, outlined bool
+		for _, q := range g.list.Quads {
+			filled = filled || q.Color[0] == fill && q.Rect == r
+			outlined = outlined || q.BorderColor == line && q.Border > 0 && q.Rect == r
+		}
+		if !filled || !outlined {
+			t.Fatalf("pane %v: full fill %v, right divider %v", r, filled, outlined)
+		}
+	}
+}
+
 // A press anywhere in a pane card, on a button in it too, makes it the pane
 // in use (PaneFocus), and the card drawn as in use follows.
 func TestPaneFocusFollowsPresses(t *testing.T) {

@@ -144,8 +144,14 @@ func BeginPaneCard(k *base.Kit, o PaneCardOpts) PaneCard {
 		c.NextRole(ui.RoleGroup)
 		c.NextSemName(o.Name)
 	}
-	if o.Flat != nil {
+	if f := o.Flat; f != nil {
 		flags |= ui.Clip | ui.Clickable // what Rex's surface box is
+		// Rect(outer) is last frame's size. Paint the pane itself so that
+		// the fill follows its edges even on the first frame of a resize.
+		if fill := f.Fill.RGBA(r); fill != 0 {
+			c.NextBG(fill)
+			flags |= ui.DrawBackground
+		}
 	}
 	outer := c.BoxKeyed(flags, key, nil)
 	c.Push(outer)
@@ -161,13 +167,9 @@ func BeginPaneCard(k *base.Kit, o PaneCardOpts) PaneCard {
 		rate = theme.Instant
 	}
 	if f := o.Flat; f != nil {
-		if fill := f.Fill.RGBA(r); fill != 0 {
-			theme.At(c, 0, 0, w, h)
-			c.NextBG(fill)
-			c.Box(base.Floating|ui.DrawBackground, "flat fill")
-		}
 		if f.Drag > 0 {
-			theme.At(c, 0, 0, w, min(theme.Snap(k.Pt(f.Drag)), h))
+			c.NextSize(ui.Pct(1), ui.Pct(1))
+			c.NextMaxSize(0, theme.Snap(k.Pt(f.Drag)))
 			c.Box(base.Floating|ui.WindowDrag, "flat drag")
 		}
 	} else if r.Chrome != nil && w > 0 && h > 0 {
@@ -179,7 +181,11 @@ func BeginPaneCard(k *base.Kit, o PaneCardOpts) PaneCard {
 	}
 	// the surface's fill and edges are floating boxes, which draw above the
 	// flow: the content is a floating box too, built after them
-	theme.At(c, 0, 0, w, h)
+	if o.Flat != nil {
+		c.NextSize(ui.Pct(1), ui.Pct(1))
+	} else {
+		theme.At(c, 0, 0, w, h)
+	}
 	if o.Full > 0 {
 		pc.sweep = true
 		c.NextRadius(r.Px.RadiusLarge)
@@ -203,8 +209,7 @@ func EndPaneCard(k *base.Kit, pc *PaneCard) {
 	}
 	if f := pc.flat; f != nil && f.Sides != 0 {
 		if line := f.Line.RGBA(r); line != 0 {
-			rr := c.Rect(pc.ID)
-			theme.At(c, 0, 0, rr[2]-rr[0], rr[3]-rr[1])
+			c.NextSize(ui.Pct(1), ui.Pct(1))
 			c.NextBorder(line, r.Px.BorderW)
 			c.NextBorderSides(f.Sides)
 			c.Box(base.Floating|ui.DrawBorder, "flat line")

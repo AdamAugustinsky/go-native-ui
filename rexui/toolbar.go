@@ -746,9 +746,16 @@ func (tb *Toolbar) symbol(key ui.Key, ic icon.ID, col uint32) {
 // a part of the group's), a borderless symbol in the Rex band. name is its
 // accessible name and tooltip text.
 func (tb *Toolbar) Item(ic icon.ID, name string) base.Signal {
+	return tb.TintedItem(ic, name, Tint{})
+}
+
+// TintedItem is Item with a custom symbol colour in a key window. A zero
+// tint uses the toolbar's normal colour. Disabled and inactive items still
+// take the system's dimmed appearance.
+func (tb *Toolbar) TintedItem(ic icon.ID, name string, tint Tint) base.Signal {
 	if tb.o.Style == theme.ToolbarRex && !tb.o.Glass {
 		tb.gap(tbCapsule)
-		return tb.rexItem(ic, name)
+		return tb.rexItem(ic, name, tint)
 	}
 	k := tb.k
 	h := tb.capsuleH()
@@ -772,7 +779,11 @@ func (tb *Toolbar) Item(ic icon.ID, name string) base.Signal {
 		flags = tb.capsuleLook(p.Visual, h)
 	}
 	k.BeginPress(&p, ui.RoleButton, ui.Px(w), ui.Px(h), flags, nil)
-	tb.symbol(ui.KeyN(p.Key, 1), ic, tb.glyph(p.Visual))
+	ink := tb.glyph(p.Visual)
+	if tint != (Tint{}) && !p.Disabled && !p.Inactive {
+		ink = tint.RGBA(k.Theme())
+	}
+	tb.symbol(ui.KeyN(p.Key, 1), ic, ink)
 	if !tb.inGroup {
 		tb.glass(p.ID)
 		tb.highlight(p.ID, p.Visual, h)
@@ -787,7 +798,7 @@ func (tb *Toolbar) Item(ic icon.ID, name string) base.Signal {
 
 // rexItem is an item of the Rex band: a borderless symbol on a square that
 // lights up under the pointer (rexlook's ⌘ and +).
-func (tb *Toolbar) rexItem(ic icon.ID, name string) base.Signal {
+func (tb *Toolbar) rexItem(ic icon.ID, name string, tint Tint) base.Signal {
 	k := tb.k
 	c, r := k.Context(), k.Theme()
 	side := theme.Snap(k.Pt(tb.rc.RexHit))
@@ -801,6 +812,8 @@ func (tb *Toolbar) rexItem(ic icon.ID, name string) base.Signal {
 		col = theme.WithAlpha(col, 0.4)
 	} else if p.Inactive {
 		col = theme.WithAlpha(col, TabsRecipes[TabsRex].InactiveOpacity)
+	} else if tint != (Tint{}) {
+		col = tint.RGBA(r)
 	}
 	tb.symbol(ui.KeyN(p.Key, 1), ic, col)
 	k.FocusRing(p.ID, p.Visual, k.Pt(tb.rc.RexRadius)/2)
@@ -1327,6 +1340,10 @@ func (tb *Toolbar) EndCustom() { tb.k.Context().Pop() }
 // Height is the toolbar's height in pixels: where the content's safe area
 // starts.
 func (tb *Toolbar) Height() float32 { return theme.Snap(tb.spec.Height) }
+
+// Style identifies the toolbar metrics in use even when a pane's header
+// sets its own band height.
+func (tb *Toolbar) Style() theme.ToolbarStyle { return tb.o.Style }
 
 // End closes the toolbar. When items did not fit their panes it builds the
 // overflow button (») at the band's end, whose menu lists them (the system's,

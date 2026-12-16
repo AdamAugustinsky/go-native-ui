@@ -45,7 +45,7 @@ const damageFullShare = 0.7
 // drawn into it, in whole pixels: Rects[:N], or the whole target when Full.
 type Damage struct {
 	// Full is the whole target: a first frame, a change of size, clear
-	// colour or epoch, or damage over most of it.
+	// colour or epoch, or a large change to the draw list or target.
 	Full bool
 	// N is how many of Rects hold the damage.
 	N int
@@ -153,6 +153,12 @@ func (t *DamageTracker) diff(l *DrawList, w, h int, writes []TextureWrite) Damag
 		t.oldOK[so], t.newOK[sn] = true, true
 	}
 	if so > p || sn > p {
+		// Scrolling a long list can move hundreds of glyphs together.
+		// In that case hashing and sorting both lists, clearing many
+		// tiles and copying the result costs more than drawing it whole.
+		if denseChange(old[p:so], cur[p:sn]) {
+			return Damage{Full: true}
+		}
 		t.matchMiddle(old, oldBds, cur, curBds, p, so, sn)
 		for i := p; i < so; i++ {
 			if !t.oldOK[i] {
@@ -175,6 +181,31 @@ func (t *DamageTracker) diff(l *DrawList, w, h int, writes []TextureWrite) Damag
 		}
 	}
 	return t.finish(cur, w, h)
+}
+
+// denseChange is only a cost estimate. Two small edits far apart can
+// enclose a large unchanged run. Sample positions from both ends so a
+// short insertion at either end of that run still gets a precise diff.
+func denseChange(old, cur []Quad) bool {
+	const samples = 16
+	if max(len(old), len(cur)) <= 512 {
+		return false
+	}
+	n := min(len(old), len(cur))
+	if n == 0 {
+		return true
+	}
+	matches := 0
+	for i := range samples {
+		j := (2*i + 1) * n / (2 * samples)
+		if old[j].Rect == cur[j].Rect || old[len(old)-1-j].Rect == cur[len(cur)-1-j].Rect {
+			matches++
+			if matches >= samples/4 {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // matchMiddle matches old[p:so] with cur[p:sn]: the quads unique in both,

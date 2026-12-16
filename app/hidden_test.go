@@ -55,6 +55,36 @@ type loopRig struct {
 
 const tick = int64(16_666_667)
 
+func TestTrimAfterContinuousHide(t *testing.T) {
+	a := &App{appObject: &appObject{}, tr: newTranslator(), req: &fakeReq{}}
+	trims := 0
+	a.SetHiddenTrim(func() { trims++ })
+	a.onEvent(&platform.Event{Kind: platform.EvVisible, Time: sec})
+	d := a.timeout(sec)
+	if d <= 0 {
+		t.Fatal("hidden window has no trim deadline")
+	}
+	if a.turn(sec+d-1) || trims != 0 {
+		t.Fatal("briefly covering the window discarded its resources")
+	}
+	a.onEvent(&platform.Event{Kind: platform.EvVisible, Flags: platform.FlagDown})
+	a.p.drawn(false) // showing repainted the window
+	a.turn(sec + d)
+	if trims != 0 || a.timeout(sec+d) != -1 {
+		t.Fatal("showing did not cancel the trim")
+	}
+	now := sec + d
+	a.onEvent(&platform.Event{Kind: platform.EvVisible, Time: now})
+	a.onEvent(&platform.Event{Kind: platform.EvVisible, Time: now + d/2})
+	if a.turn(now+d) || trims != 1 || a.timeout(now+d) != -1 {
+		t.Fatal("expected one trim with no additional frame or wake")
+	}
+	a.turn(now + 2*d)
+	if trims != 1 {
+		t.Fatal("trim repeated while still hidden")
+	}
+}
+
 // run runs the loop for d ns of the clock, or until Wait would block with
 // nothing to wake it.
 func (r *loopRig) run(d int64) {

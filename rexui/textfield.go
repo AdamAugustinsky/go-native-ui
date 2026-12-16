@@ -122,6 +122,11 @@ func field(k *base.Kit, label string, buf *ui.TextBuffer, placeholder string, o 
 		// 12.4 pt, between a capsule of the frame (12) and one of the
 		// outline (13): half an outline's width less than the outline's
 		radius = h/2 - pt(k.Scale(), rc.BorderW)/2
+		if r.Continuous {
+			// Keep both the field and its bezel circular at the ends.
+			// A sub-capsule radius would enable continuous corner smoothing.
+			radius = h / 2
+		}
 		padL = pt(k.Scale(), sr.TextX)
 		cw, _ := k.IconSize(icon.ClearField)
 		clearW = theme.Snap(k.Pt(sr.ClearRight) + cw/2)
