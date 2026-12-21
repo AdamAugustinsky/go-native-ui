@@ -16,6 +16,8 @@ import (
 	"github.com/go-text/typesetting/harfbuzz"
 	"github.com/go-text/typesetting/language"
 	"github.com/go-text/typesetting/shaping"
+
+	"gonativeui/internal/slab"
 )
 
 // This file is the Linux text engine: go-text/typesetting for shaping, bidi
@@ -118,6 +120,7 @@ type goSystem struct {
 	// fallback decisions per (font, rune): FaceID+1, 0 = no fallback has it
 	fb map[uint64]uint32
 
+	mem   slab.Arena // the caches' storage; freed by Close
 	runs  *runCache
 	atlas *atlas
 	plays *BasicLayouter // paragraphs (para_basic.go), over this System
@@ -150,7 +153,7 @@ type goSystem struct {
 }
 
 func newGoSystem(f fontFinder) *goSystem {
-	return &goSystem{
+	s := &goSystem{
 		finder:   f,
 		faceKeys: make(map[faceKey]FaceID),
 		datas:    make(map[dataKey]*fontData),
@@ -169,6 +172,8 @@ func newGoSystem(f fontFinder) *goSystem {
 		cov:      make([]byte, 0, 128*128),
 		rast:     rasterizer{acc: make([]float32, 0, 130*128)},
 	}
+	s.runs.mem, s.atlas.mem = &s.mem, &s.mem
+	return s
 }
 
 // ---- Fonts and faces ----
@@ -715,4 +720,6 @@ func (s *goSystem) Close() {
 	}
 	s.finder.close()
 	s.fonts, s.faces, s.datas = nil, nil, nil
+	s.runs, s.plays, s.atlas = newRunCache(), nil, newAtlas()
+	s.mem.Free()
 }

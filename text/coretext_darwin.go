@@ -15,6 +15,7 @@ import (
 	"gonativeui/internal/cf"
 	"gonativeui/internal/ffi"
 	"gonativeui/internal/objc"
+	"gonativeui/internal/slab"
 )
 
 // Entry points resolved once with Dlopen/Dlsym. All calls go through
@@ -264,6 +265,7 @@ type System struct {
 	faces         []faceEnt
 	faceByName    map[string]FaceID
 
+	mem   slab.Arena // the caches' storage and the scratch; freed by Close
 	runs  *runCache
 	atlas *atlas
 	paras *paraCache
@@ -309,6 +311,7 @@ func New() (*System, error) {
 		atlas:         newAtlas(),
 		paras:         newParaCache(),
 	}
+	s.runs.mem, s.paras.mem, s.atlas.mem = &s.mem, &s.mem, &s.mem
 	s.tmp = make([]byte, 0, 256)
 	s.name = make([]byte, 0, 256)
 	s.gbuf, s.xbuf, s.fbuf = make([]uint16, 0, 128), make([]float32, 0, 128), make([]FaceID, 0, 128)
@@ -861,27 +864,15 @@ func (s *System) ReserveRuns(runs, glyphs, textBytes int) {
 // its UTF-16 index and sanitized form, and its glyphs (at most one per UTF-16
 // unit, so per byte).
 func (s *System) reserveScratch(n int) {
-	if cap(s.tmp) < n {
-		s.tmp = make([]byte, 0, n)
-	}
-	if cap(s.san) < 3*n {
-		s.san = make([]byte, 0, 3*n)
-	}
-	if cap(s.u16b) < n+1 {
-		s.u16b = make([]uint32, 0, n+1)
-	}
-	if cap(s.gbuf) < n {
-		s.gbuf = make([]uint16, 0, n)
-		s.xbuf = make([]float32, 0, n)
-		s.fbuf = make([]FaceID, 0, n)
-		s.cbuf = make([]uint32, 0, n)
-	}
-	if cap(s.pos) < 2*n {
-		s.pos = make([]float64, 2*n)
-	}
-	if cap(s.idx) < n {
-		s.idx = make([]int64, n)
-	}
+	slab.Extend(&s.mem, &s.tmp, n, 0)
+	slab.Extend(&s.mem, &s.san, 3*n, 0)
+	slab.Extend(&s.mem, &s.u16b, n+1, 0)
+	slab.Extend(&s.mem, &s.gbuf, n, 0)
+	slab.Extend(&s.mem, &s.xbuf, n, 0)
+	slab.Extend(&s.mem, &s.fbuf, n, 0)
+	slab.Extend(&s.mem, &s.cbuf, n, 0)
+	slab.Extend(&s.mem, &s.pos, 2*n, 0)
+	slab.Extend(&s.mem, &s.idx, n, 0)
 }
 
 // ---- Rasterization ----
@@ -1161,4 +1152,5 @@ func (s *System) Close() {
 	s.runs, s.atlas, s.paras, s.pl = newRunCache(), newAtlas(), newParaCache(), ctPara{}
 	s.tmp, s.name, s.gbuf, s.xbuf, s.fbuf, s.cbuf = nil, nil, nil, nil, nil, nil
 	s.pos, s.idx, s.u16b, s.san = nil, nil, nil, nil
+	s.mem.Free()
 }

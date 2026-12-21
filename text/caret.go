@@ -1,6 +1,10 @@
 package text
 
-import "math"
+import (
+	"math"
+
+	"gonativeui/internal/slab"
+)
 
 // Caret geometry: the mapping between byte offsets in a shaped string and x
 // positions, for text editing. It works on a RunView alone (Clusters and
@@ -109,10 +113,10 @@ func (c *CaretIndex) CaretX(off int) float32 {
 	return c.data.stops[c.data.stopAt(off)].x
 }
 
-func (c *CaretIndex) reserve(bytes, glyphs int) {
-	grow(&c.data.stops, bytes+1)
-	grow(&c.data.groups, glyphs)
-	grow(&c.links, bytes+1)
+func (c *CaretIndex) reserve(mem *slab.Arena, bytes, glyphs int) {
+	slab.Extend(mem, &c.data.stops, bytes+1, 0)
+	slab.Extend(mem, &c.data.groups, glyphs, 0)
+	slab.Extend(mem, &c.links, bytes+1, 0)
 }
 
 // Paragraph line breaking may split a grapheme. Keep its actual start so

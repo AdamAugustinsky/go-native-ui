@@ -250,9 +250,8 @@ one's variants, sizes and states, and how close it is to AppKit's.
 | Chat | `MessageBubble`, `ChatListRow`, `DateDivider`, `TypingIndicator`, `CompletionList` |
 | Markdown and code (`rexui/mdview`) | `Markdown`, `CodeBlock`, `CodeLine` |
 
-Markdown and code live in `rexui/mdview`, a package of their own: goldmark,
-chroma and its regexp engine add 1.0 to 1.2 MB to a program that links them,
-so an app that shows neither imports `rexui` alone and does not pay for them.
+Markdown and code live in `rexui/mdview`, a package of their own: goldmark and
+the highlighter's rules add to the size of a program that links them, so an app that shows neither imports `rexui` alone and does not pay for them.
 Keep one `mdview.MarkdownView` per window and call its idempotent `Close`
 when that window closes. Highlighting uses two shared workers with bounded
 admission; completion wakes the UI loop. The view bounds its token, line

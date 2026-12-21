@@ -2,6 +2,7 @@ package mdview
 
 import (
 	"cmp"
+	"container/list"
 	"hash/maphash"
 	"strconv"
 
@@ -33,6 +34,7 @@ type MarkdownView struct {
 	code        ui.RichStyles
 	hl          highlighter
 	scroll      map[ui.Key]*codeState
+	blocks      *list.List // scroll's states, the least lately used first
 	spans       []ui.Span
 	num         []byte
 	scratch     []byte
@@ -65,7 +67,7 @@ func (v *MarkdownView) Pending() int {
 // a closed view does not submit more work.
 func (v *MarkdownView) Close() {
 	v.hl.close()
-	v.scroll = nil
+	v.scroll, v.blocks = nil, nil
 	v.layoutBytes = 0
 	v.spans, v.num, v.scratch = nil, nil, nil
 }

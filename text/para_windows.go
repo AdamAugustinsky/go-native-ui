@@ -8,6 +8,7 @@ package text
 func (s *System) layouter() *BasicLayouter {
 	if s.plays == nil {
 		s.plays = NewBasicLayouter(s)
+		s.plays.cache.mem = &s.mem
 	}
 	return s.plays
 }

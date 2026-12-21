@@ -134,8 +134,10 @@ func shownToStored(fx, fy float64, o int) (float64, float64) {
 // ---- a fake renderer ----------------------------------------------------------
 
 type fakeTex struct {
-	w, h int
-	live bool
+	w, h  int
+	live  bool
+	lent  bool
+	taken bool // the system took its memory while it was lent
 }
 
 // fakeGPU records textures and uploads without allocating once its table has
@@ -144,13 +146,14 @@ type fakeGPU struct {
 	tex                  []fakeTex
 	uploads, frees, news int
 	upBytes              int64
+	busy                 bool // a frame that is not finished reads every texture
 }
 
 func newFakeGPU() *fakeGPU { return &fakeGPU{tex: make([]fakeTex, 1, 4096)} }
 
 func (g *fakeGPU) NewTexture(kind gpu.TextureKind, w, h int) gpu.TextureID {
 	g.news++
-	g.tex = append(g.tex, fakeTex{w, h, true})
+	g.tex = append(g.tex, fakeTex{w: w, h: h, live: true})
 	return gpu.TextureID(len(g.tex) - 1)
 }
 
@@ -158,6 +161,9 @@ func (g *fakeGPU) Upload(t gpu.TextureID, x, y, w, h int, pixels []byte, stride 
 	tx := g.tex[t]
 	if !tx.live {
 		panic("upload to a freed texture")
+	}
+	if tx.lent {
+		panic("upload to a lent texture")
 	}
 	if x < 0 || y < 0 || x+w > tx.w || y+h > tx.h || len(pixels) < (h-1)*stride+w*4 {
 		panic("upload outside the texture")
@@ -176,6 +182,19 @@ func (g *fakeGPU) FreeTexture(t gpu.TextureID) {
 	}
 	g.tex[t].live = false
 	g.frees++
+}
+
+func (g *fakeGPU) SetPurgeable(t gpu.TextureID, on bool) bool {
+	tx := &g.tex[t]
+	if !tx.live || tx.lent == on {
+		panic("lent twice, or taken back twice, or freed")
+	}
+	if on && g.busy {
+		return false
+	}
+	kept := !tx.taken
+	tx.lent, tx.taken = on, false
+	return kept
 }
 
 func (g *fakeGPU) live() (n int, bytes int64) {
