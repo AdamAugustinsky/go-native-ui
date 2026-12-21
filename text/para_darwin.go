@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"gonativeui/internal/cf"
+	"gonativeui/internal/slab"
 )
 
 // Paragraph layout on macOS: CoreText's typesetter, the engine under AppKit's
@@ -89,9 +90,9 @@ func (s *System) reserveParas(b ParaBudget, declare bool) {
 		return
 	}
 	sc := scratchFor(b)
-	s.pl.b.reserve(sc.glyphs, sc.lines)
-	grow(&s.pl.u16b, sc.bytes+1)
-	grow(&s.pl.runs, sc.runs)
+	s.pl.b.reserve(&s.mem, sc.glyphs, sc.lines)
+	slab.Extend(&s.mem, &s.pl.u16b, sc.bytes+1, 0)
+	slab.Extend(&s.mem, &s.pl.runs, sc.runs, 0)
 	s.reserveScratch(sc.bytes)
 }
 

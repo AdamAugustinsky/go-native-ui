@@ -3,6 +3,8 @@ package text
 import (
 	"bytes"
 	"hash/maphash"
+
+	"gonativeui/internal/slab"
 )
 
 // ---- Run cache ----
@@ -26,7 +28,8 @@ type runEnt struct {
 // a quarter of each limit free (or enough for the incoming run). Access
 // epochs need no frame hook and work across windows sharing a System.
 type runCache struct {
-	table []int32 // 0 = empty, else index into ents + 1
+	mem   *slab.Arena // where the storage lives; nil for the Go heap
+	table []int32     // 0 = empty, else index into ents + 1
 	ents  []runEnt
 	runSlabs
 	gen                         uint32
@@ -84,30 +87,18 @@ func newRunCache() *runCache {
 // size of the position and face slabs) and textBytes bytes of text, each
 // clamped to the cache's limits, so that filling the cache that far, and
 // every later eviction, allocates nothing. Existing entries are kept. It is a
-// setup call: it allocates what it reserves (19 MiB at the limits, of
-// which untouched pages cost no resident memory).
+// setup call. Up to 19 MiB at the limits, of which only the pages written
+// cost memory (see slab: a System's storage is not Go heap).
 func (c *runCache) reserve(runs, glyphs, textBytes int) {
 	runs = min(max(runs, 0), c.maxRuns)
 	glyphs = min(max(glyphs, 0), c.maxGlyphs)
 	textBytes = min(max(textBytes, 0), c.maxText)
-	if cap(c.ents) < runs {
-		c.ents = append(make([]runEnt, 0, runs), c.ents...)
-	}
-	if cap(c.text) < textBytes {
-		c.text = append(make([]byte, 0, textBytes), c.text...)
-	}
-	if cap(c.glyph) < glyphs {
-		c.glyph = append(make([]uint16, 0, glyphs), c.glyph...)
-	}
-	if cap(c.xs) < glyphs {
-		c.xs = append(make([]float32, 0, glyphs), c.xs...)
-	}
-	if cap(c.faces) < glyphs {
-		c.faces = append(make([]FaceID, 0, glyphs), c.faces...)
-	}
-	if cap(c.clus) < glyphs {
-		c.clus = append(make([]uint32, 0, glyphs), c.clus...)
-	}
+	slab.Extend(c.mem, &c.ents, runs, c.maxRuns)
+	slab.Extend(c.mem, &c.text, textBytes, c.maxText)
+	slab.Extend(c.mem, &c.glyph, glyphs, c.maxGlyphs)
+	slab.Extend(c.mem, &c.xs, glyphs, c.maxGlyphs)
+	slab.Extend(c.mem, &c.faces, glyphs, c.maxGlyphs)
+	slab.Extend(c.mem, &c.clus, glyphs, c.maxGlyphs)
 	// insert grows the table when entries*2 > len(table).
 	size := len(c.table)
 	for size < runs*2 {
@@ -179,7 +170,7 @@ func (c *runCache) insert(font FontKey, b []byte, glyphs []uint16, xs []float32,
 			c.over = runSlabs{}
 		}
 		c.over.truncate()
-		c.over.grow(len(b), len(glyphs), len(b), len(glyphs))
+		c.over.grow(nil, len(b), len(glyphs), len(b), len(glyphs))
 		c.overE = c.over.add(font, h, b, glyphs, xs, faces, clusters, advance)
 		c.overOK, c.overAge = true, 0
 		return overRunRef
@@ -193,8 +184,8 @@ func (c *runCache) insert(font FontKey, b []byte, glyphs []uint16, xs []float32,
 	if !c.within(len(b), len(glyphs)) {
 		c.evictFor(len(b), len(glyphs))
 	}
-	c.runSlabs.grow(len(c.text)+len(b), len(c.glyph)+len(glyphs), c.maxText, c.maxGlyphs)
-	growRuns(&c.ents, len(c.ents)+1, c.maxRuns)
+	c.runSlabs.grow(c.mem, len(c.text)+len(b), len(c.glyph)+len(glyphs), c.maxText, c.maxGlyphs)
+	growRuns(c.mem, &c.ents, len(c.ents)+1, c.maxRuns)
 	e := c.runSlabs.add(font, h, b, glyphs, xs, faces, clusters, advance)
 	c.clock++
 	e.last = c.clock
@@ -213,20 +204,18 @@ func (c *runCache) within(text, glyphs int) bool {
 
 // growRuns caps geometric growth at the budget; append's capacity rounding
 // must not retain storage beyond it.
-func growRuns[T any](s *[]T, n, limit int) {
+func growRuns[T any](mem *slab.Arena, s *[]T, n, limit int) {
 	if cap(*s) < n {
-		dst := make([]T, len(*s), min(limit, max(n, 2*cap(*s))))
-		copy(dst, *s)
-		*s = dst
+		slab.Extend(mem, s, min(limit, max(n, 2*cap(*s))), limit)
 	}
 }
 
-func (s *runSlabs) grow(text, glyphs, maxText, maxGlyphs int) {
-	growRuns(&s.text, text, maxText)
-	growRuns(&s.glyph, glyphs, maxGlyphs)
-	growRuns(&s.xs, glyphs, maxGlyphs)
-	growRuns(&s.faces, glyphs, maxGlyphs)
-	growRuns(&s.clus, glyphs, maxGlyphs)
+func (s *runSlabs) grow(mem *slab.Arena, text, glyphs, maxText, maxGlyphs int) {
+	growRuns(mem, &s.text, text, maxText)
+	growRuns(mem, &s.glyph, glyphs, maxGlyphs)
+	growRuns(mem, &s.xs, glyphs, maxGlyphs)
+	growRuns(mem, &s.faces, glyphs, maxGlyphs)
+	growRuns(mem, &s.clus, glyphs, maxGlyphs)
 }
 
 func (s *runSlabs) matches(e *runEnt, font FontKey, b []byte, h uint64) bool {
