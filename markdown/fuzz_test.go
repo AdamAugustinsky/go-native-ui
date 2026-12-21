@@ -39,10 +39,15 @@ func FuzzMarkdown(f *testing.F) {
 		runtime.ReadMemStats(&before)
 		var p Parser
 		checkFuzzDoc(t, p.Parse(src), len(src))
+		var whole Doc
+		p.doc.CopyTo(&whole)
 		p.Reset()
 		at := int(split) % (len(src) + 1)
 		checkFuzzDoc(t, p.Append(src[:at]), at)
 		checkFuzzDoc(t, p.Append(src[at:]), len(src))
+		if !sameDoc(&p.doc, &whole) {
+			t.Fatalf("%q cut at %d differs from a whole parse", src, at)
+		}
 		if !bytes.Equal(p.Source(), src) {
 			t.Fatal("stream source changed")
 		}

@@ -46,12 +46,12 @@
 // produces is flat: drawing it allocates nothing, and the Parser keeps the
 // Doc's storage between calls.
 //
-// Append re-parses only from the start of the last top-level block: the
-// blocks before it are closed (a later line cannot change them), so their
-// blocks and spans are kept and goldmark parses the tail alone. Reparsed
-// counts the bytes each call parsed. A document with link reference
-// definitions is parsed whole each time, because a definition anywhere can
-// change a link before it.
+// Append re-parses only from the start of the last top-level block, or of the
+// last item when that block is a list: what comes before is closed (a later
+// line cannot change it), so its blocks and spans are kept and goldmark parses
+// the tail alone. Reparsed counts the bytes each call parsed. A document with
+// link reference definitions is parsed whole each time, because a definition
+// anywhere can change a link before it.
 package markdown
 
 import (
@@ -104,8 +104,8 @@ const (
 	Checked
 	// Loose is a list item of a loose list (spaced paragraphs).
 	Loose
-	// Open is a block of the last top-level block, which the next Append
-	// parses again.
+	// Open is a block of the last top-level block, which the next Append can
+	// change.
 	Open
 )
 
@@ -274,17 +274,33 @@ var gfm = sync.OnceValue(func() parser.Parser {
 type Parser struct {
 	src      []byte
 	doc      Doc
-	stable   int   // the source offset the next Append parses from
-	mark     marks // the Doc's lengths before the block at stable
-	whole    bool  // link reference definitions: parse from the start each time
+	restart       // where the next Append parses from
+	whole    bool // link reference definitions: parse from the start each time
 	reparsed int
 	c        conv
+}
+
+// restart is a place a parse can begin at, keeping what comes before: the
+// start of a top-level block, or of an item of a top-level list.
+type restart struct {
+	stable int   // its source offset
+	blank  bool  // it follows a blank line, as goldmark sees it
+	mark   marks // the Doc's lengths before it
+	list   list  // the list, when it is an item other than the first
+}
+
+// list is a top-level list some of whose items are kept.
+type list struct {
+	on    bool
+	first int    // its first block in the Doc
+	num   uint32 // the number of the item at stable
+	loose bool   // the items kept, or a blank line after them, make it loose
 }
 
 // Parse parses src (which the Parser copies) and returns the document.
 func (p *Parser) Parse(src []byte) *Doc {
 	p.src = append(p.src[:0], src...)
-	p.stable, p.mark, p.whole = 0, marks{}, false
+	p.restart, p.whole = restart{}, false
 	p.reparse()
 	return &p.doc
 }
@@ -308,7 +324,7 @@ func (p *Parser) Source() []byte { return p.src }
 // Reset forgets the source, keeping the storage.
 func (p *Parser) Reset() {
 	p.src = p.src[:0]
-	p.stable, p.mark, p.whole = 0, marks{}, false
+	p.restart, p.whole = restart{}, false
 	p.truncate(marks{})
 }
 
@@ -326,47 +342,120 @@ func (p *Parser) marks() marks {
 // reparse parses p.src from p.stable on, keeping what comes before.
 func (p *Parser) reparse() {
 	if p.whole {
-		p.stable, p.mark = 0, marks{}
+		p.restart = restart{}
 	}
-	from := p.stable
+	from, kept := p.stable, p.list
 	p.truncate(p.mark)
 	tail := p.src[from:]
 	p.reparsed = len(tail)
 	if len(tail) == 0 {
 		return
 	}
+	c := &p.c
+	*c = conv{d: &p.doc, src: tail, scratch: c.scratch[:0]}
+	if from > 0 && !p.blank {
+		// Goldmark takes the first line of a text to follow a blank line, which
+		// can make a list loose. This one did not: put a heading, which nothing
+		// joins, on the line before it.
+		c.lead = len("#\n")
+		c.src = append(append(make([]byte, 0, c.lead+len(tail)), "#\n"...), tail...)
+	}
+	c.base = from - c.lead
 	pc := parser.NewContext()
-	root := gfm().Parse(text.NewReader(tail), parser.WithContext(pc))
+	root := gfm().Parse(text.NewReader(c.src), parser.WithContext(pc))
 	if len(pc.References()) > 0 && from > 0 { // a definition can change links before it
 		p.whole = true
 		p.reparse()
 		return
 	}
-	c := &p.c
-	*c = conv{d: &p.doc, src: tail, base: uint32(from), scratch: c.scratch[:0]}
-	lastStart, lastMark := -1, p.marks()
-	for n := root.FirstChild(); n != nil; n = n.NextSibling() {
-		lastStart, lastMark = lineStart(tail, n.Pos()), p.marks()
-		c.block(n, nest{})
+	n := root.FirstChild()
+	if c.lead > 0 {
+		n = n.NextSibling() // the heading
+	}
+	open := p.mark.blocks // the first block of the last top-level block
+	for first := n; n != nil; n = n.NextSibling() {
+		open = len(p.doc.Blocks)
+		if at := c.lineStart(n); at > c.lead && c.closedBefore(at, n) {
+			p.restart = restart{stable: c.base + at, blank: n.HasBlankPreviousLines(), mark: p.marks()}
+		}
+		if l, ok := n.(*ast.List); ok {
+			li := list{on: true, first: open, num: uint32(l.Start)}
+			if kept.on && n == first {
+				li = kept
+				open = kept.first
+			}
+			p.items(l, li)
+		} else {
+			c.block(n, nest{})
+		}
 	}
 	if len(pc.References()) > 0 {
 		p.whole = true
 	}
-	if lastStart > 0 && !p.whole {
-		p.stable, p.mark = from+lastStart, lastMark
+	c.src = nil // not kept with a finished message
+	d := &p.doc
+	if kept.on { // the items kept were in the last block; are they still?
+		for i := kept.first; i < len(d.Blocks) && i < open; i++ {
+			d.Blocks[i].Flags &^= Open
+		}
 	}
-	for i := lastMark.blocks; i < len(p.doc.Blocks); i++ {
-		p.doc.Blocks[i].Flags |= Open
+	for i := open; i < len(d.Blocks); i++ {
+		d.Blocks[i].Flags |= Open
 	}
 }
 
-// lineStart is the start of the line holding offset pos of src (0 for a
-// position goldmark did not record).
-func lineStart(src []byte, pos int) int {
-	if pos <= 0 || pos > len(src) {
-		return 0
+// closedBefore reports whether no later text can join the block n, which
+// starts at offset at of c.src, to the one before it: its first line is
+// complete ("#" after a paragraph is a heading until "#1" makes it a line of
+// the paragraph), and a table's line of dashes, which makes it a table.
+func (c *conv) closedBefore(at int, n ast.Node) bool {
+	src := c.src[at:]
+	i := bytes.IndexByte(src, '\n')
+	if _, ok := n.(*east.Table); ok && i >= 0 {
+		return bytes.IndexByte(src[i+1:], '\n') >= 0
 	}
-	return bytes.LastIndexByte(src[:pos], '\n') + 1
+	return i >= 0
+}
+
+// items converts the top-level list l, the first items of which are kept from
+// earlier parses when li says so, and moves the restart to its last item.
+//
+// A list is loose or tight as a whole (goldmark's listParser.Close): loose when
+// a blank line comes before an item, or between the blocks of one. The items
+// kept are marked again when a later one changes that.
+func (p *Parser) items(l *ast.List, li list) {
+	c, d := &p.c, &p.doc
+	loose := li.loose || !l.IsTight
+	if first := d.Blocks[li.first:]; len(first) > 0 && first[0].Flags&Loose != 0 != loose {
+		for i := range first {
+			if b := &first[i]; b.Kind == ListItem && b.Depth == 1 {
+				b.Flags ^= Loose
+			}
+		}
+	}
+	for it := l.FirstChild(); it != nil; it = it.NextSibling() {
+		if at := c.lineStart(it); it != l.FirstChild() {
+			li.loose = li.loose || !l.IsTight && it.HasBlankPreviousLines()
+			if c.closedBefore(at, it) {
+				p.restart = restart{stable: c.base + at, blank: it.HasBlankPreviousLines(), mark: p.marks(), list: li}
+			}
+		}
+		c.item(it, l, li.num, loose, nest{})
+		li.num++
+		for b := it.FirstChild(); b != nil && !l.IsTight && !li.loose; b = b.NextSibling() {
+			li.loose = b != it.FirstChild() && b.HasBlankPreviousLines()
+		}
+	}
+}
+
+// lineStart is the offset in c.src of the line block n starts on (of the first
+// line of the tail for a position goldmark did not record).
+func (c *conv) lineStart(n ast.Node) int {
+	pos := n.Pos()
+	if pos <= c.lead || pos > len(c.src) {
+		return c.lead
+	}
+	return bytes.LastIndexByte(c.src[:pos], '\n') + 1
 }
 
 // nest is where a block sits: its list depth and block-quote nesting.
@@ -375,8 +464,9 @@ type nest struct{ depth, quote uint8 }
 // conv converts one parse's tree into the Doc.
 type conv struct {
 	d       *Doc
-	src     []byte // the source goldmark parsed (the tail)
-	base    uint32 // its offset in the whole source
+	src     []byte // the source goldmark parsed: the tail, after lead bytes
+	lead    int
+	base    int    // the offset of src in the whole source (negative when lead reaches before it)
 	body    int    // the current block's body start in d.Text
 	scratch []byte // link destinations and titles until the body is done
 	links   int    // the index in d.Links of the current block's first link
@@ -412,7 +502,7 @@ func (c *conv) block(n ast.Node, at nest) {
 	case *ast.List:
 		num := uint32(n.Start)
 		for li := n.FirstChild(); li != nil; li = li.NextSibling() {
-			c.item(li, n, num, at)
+			c.item(li, n, num, !n.IsTight, at)
 			num++
 		}
 	case *east.Table:
@@ -425,14 +515,14 @@ func (c *conv) block(n ast.Node, at nest) {
 }
 
 // item converts a list item of list l, numbered num.
-func (c *conv) item(li ast.Node, l *ast.List, num uint32, at nest) {
+func (c *conv) item(li ast.Node, l *ast.List, num uint32, loose bool, at nest) {
 	at.depth++
 	head := Block{Kind: ListItem}
 	if l.IsOrdered() {
 		head.Flags |= Ordered
 		head.Number = num
 	}
-	if !l.IsTight {
+	if loose {
 		head.Flags |= Loose
 	}
 	first := li.FirstChild()
@@ -528,7 +618,7 @@ func (c *conv) leaf(n ast.Node, b Block, at nest) {
 // open starts block b for node n: the body begins at the end of d.Text.
 func (c *conv) open(n ast.Node, b Block, at nest) int {
 	b.Depth, b.Quote = at.depth, at.quote
-	b.Src[0] = c.base + uint32(lineStart(c.src, n.Pos()))
+	b.Src[0] = uint32(c.base + c.lineStart(n))
 	c.body = len(c.d.Text)
 	c.links = len(c.d.Links)
 	c.scratch = c.scratch[:0]
@@ -543,7 +633,7 @@ func (c *conv) close(n ast.Node, i int) *Block {
 	b := &c.d.Blocks[i]
 	b.Text[1] = uint32(len(c.d.Text))
 	b.Spans[1] = uint32(len(c.d.Spans))
-	b.Src[1] = c.base + uint32(srcEnd(n, len(c.src)))
+	b.Src[1] = uint32(c.base + max(srcEnd(n, len(c.src)), c.lead))
 	b.InfoRange = [2]uint32{b.Text[1], b.Text[1]}
 	if len(c.scratch) > 0 {
 		off := uint32(len(c.d.Text))
