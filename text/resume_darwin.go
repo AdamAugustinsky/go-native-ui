@@ -45,7 +45,7 @@ func (s *System) resume(p *Para) int {
 			continue
 		}
 		v := s.paras.slabs.view(e)
-		if !bytes.Equal(v.Text, p.Text[:len(v.Text)]) || !sameFonts(s.paras.slabs.fonts[e.fontOff:e.fontOff+e.fontN], p.Fonts) {
+		if !bytes.Equal(v.Text, p.Text[:len(v.Text)]) || !bytes.Equal(keyBytes(s.paras.slabs.fonts[e.fontOff:e.fontOff+e.fontN]), keyBytes(p.Fonts)) {
 			continue
 		}
 		rc.from = i

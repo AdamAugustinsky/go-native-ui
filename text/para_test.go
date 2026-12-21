@@ -1,6 +1,7 @@
 package text
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/rand"
@@ -1024,4 +1025,19 @@ func BenchmarkNativeRangeRects(b *testing.B) {
 			}
 		})
 	}
+}
+
+// hashBytes hashes b eight bytes at a time.
+func hashBytes(b []byte, seed uint64) uint64 {
+	h := seed ^ uint64(len(b))*0xFF51AFD7ED558CCD
+	for len(b) >= 8 {
+		h = (h ^ binary.LittleEndian.Uint64(b)) * 0x100000001B3
+		h ^= h >> 29
+		b = b[8:]
+	}
+	var t uint64
+	for i, c := range b {
+		t |= uint64(c) << (8 * i)
+	}
+	return mix64(h ^ t)
 }

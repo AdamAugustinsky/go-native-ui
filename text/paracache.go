@@ -214,8 +214,8 @@ func (s *paraSlabs) matches(e *paraEnt, p *Para, h uint64) bool {
 	return e.hash == h && int(e.textLen) == len(p.Text) && e.width == p.Width && e.lineH == p.LineHeight &&
 		e.dir == p.Dir && e.ellipsis == p.Ellipsis && e.maxLines == int32(p.MaxLines) &&
 		bytes.Equal(s.text[e.textOff:e.textOff+e.textLen], p.Text) &&
-		sameSpans(s.spans[e.spanOff:e.spanOff+e.spanN], p.Spans) &&
-		sameFonts(s.fonts[e.fontOff:e.fontOff+e.fontN], p.Fonts)
+		bytes.Equal(keyBytes(s.spans[e.spanOff:e.spanOff+e.spanN]), keyBytes(p.Spans)) &&
+		bytes.Equal(keyBytes(s.fonts[e.fontOff:e.fontOff+e.fontN]), keyBytes(p.Fonts))
 }
 
 func (s *paraSlabs) view(e *paraEnt) ParaView {
