@@ -183,12 +183,18 @@ func (s *System) layoutCT(p *Para, base int) {
 	s.fr.Reset().Arg(mas).Arg(0).Arg(cur).Arg(str).Call(sy.cfAttrReplaceString)
 	s.release(str)
 	pl.runs = styleRuns(pl.runs[:0], p)
-	for _, r := range pl.runs {
+	for i := 0; i < len(pl.runs); {
+		r, font := pl.runs[i], s.paraFontKey(p, pl.runs[i].style)
+		// Style runs in one font are one run of attributes: CoreFoundation would
+		// join them, at a third of the cost of a line of highlighted code.
+		for i++; i < len(pl.runs) && s.paraFontKey(p, pl.runs[i].style) == font; i++ {
+			r.end = pl.runs[i].end
+		}
 		if r.end <= base {
 			continue
 		}
 		u0, u1 := pl.u16Of(r.start), pl.u16Of(r.end) // (a start before base is unit 0)
-		f := &s.fonts[s.paraFontKey(p, r.style)]
+		f := &s.fonts[font]
 		s.fr.Reset().Arg(mas).Arg(uintptr(u0)).Arg(uintptr(u1 - u0)).Arg(f.attrs).ArgBool(true).Call(sy.cfAttrSetAttributes)
 	}
 	for ps := base; ps < len(b); {
