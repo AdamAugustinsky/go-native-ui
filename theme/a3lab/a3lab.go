@@ -4,9 +4,10 @@
 // brand's neutrals, rust its one colour: the accent, the links, the focus
 // ring and the attention a row asks for.
 //
-// The web app is the reference (D98): a flat sidebar on paper with a
-// hairline at its edge, the main column a step lighter, white cards. The
-// text's greys are opaque, so each role keeps its contrast (4.5:1 or more)
+// The web app is the reference (D98) for the layout and the colours: a flat
+// sidebar on paper. A native window goes a step further and lets the main
+// column and the side panes float on that paper as cards (Tokens.Pane,
+// rexui.FlatPane.Card). The text's greys are opaque, so each role keeps its contrast (4.5:1 or more)
 // on paper, cards and selected rows; lines and the rows' states are the ink
 // at an opacity.
 // Apply puts the tokens into a theme's roles; rexui.FlatPane draws the flat
