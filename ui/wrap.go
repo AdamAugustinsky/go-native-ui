@@ -139,6 +139,6 @@ func (c *Context) emitWrapped(l *gpu.DrawList, b *box, clip [4]float32) {
 		}
 		v := text.RunView{Glyphs: pv.Glyphs[ln.G0:ln.G1], X: pv.X[ln.G0:ln.G1], Faces: pv.Faces[ln.G0:ln.G1]}
 		baseline := snap(top + (lh-(fi.ascent+fi.descent))/2 + fi.ascent)
-		c.emitGlyphs(l, b, v, x, baseline, clip, [2]float32{}, col)
+		c.emitLine(l, b, paraLine(b.para, b.paraGen, ln.G0, ln.G1), v, x, baseline, clip, [2]float32{}, col)
 	}
 }
