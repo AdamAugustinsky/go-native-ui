@@ -371,11 +371,18 @@ On top, shared by every backend:
   resize) and asserts the exact deltas of `/gc/heap/allocs:objects` and
   `/gc/heap/allocs:bytes` are **0**. `testing.AllocsPerRun` is only used
   for micro hot paths, because it truncates its average.
-- **GC tuning** comes after measurement: default `GOGC`, plus a
-  `GOMEMLIMIT` soft cap once we know the working set. Record GC CPU
-  (`/cpu/classes/gc/total:cpu-seconds`) and pauses
+- **The collector is fitted to an app** (`internal/heaptrim`, D111): the
+  garbage allowed between two collections is half the live heap, and a
+  burst's memory goes back to the system once the app is quiet. Record GC
+  CPU (`/cpu/classes/gc/total:cpu-seconds`) and pauses
   (`/sched/pauses/total/gc:seconds`) while scrolling, and check with
   `GODEBUG=gctrace=1`. Go 1.27 uses the Green Tea GC by default.
+- **Large arrays without pointers live outside the heap** (`internal/slab`,
+  D111): a cache's reservation there costs memory when it is written, and
+  adds nothing to what the collector lets lie.
+- **`tools/footprint`** says what an app's memory is made of at the start, in
+  use and at rest. Compare totals at rest: the graphics driver charges 50 MB
+  and more for about a second after any frame.
 
 ## 10. Reference-app data
 

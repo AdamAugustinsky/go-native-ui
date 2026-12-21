@@ -1694,3 +1694,43 @@ With `o = outer`, `i = inner` and the ring `r = o - i`, this is `F·o + r·(B - 
 **Why.** Adam's call. D103 to D108 (responsive controls, text cut with an ellipsis, the overlay positioner, the lift scale, the contrast guard) add about 49 KB, which put the stripped linux/amd64 gallery at 10,531,079 bytes, 45 KB over; it had been 3.8 KB under, and each of the last three features had to buy its room by making structs non-comparable or leaving Linux out. The gallery is the kit's whole catalogue in one binary and is not what an app ships: the notes example is 9.4 MiB on linux/amd64 and 7.3 on darwin/arm64, the spike 4.0 to 4.2.
 
 **Sizes with D103 to D108** (stripped, `-trimpath -ldflags="-s -w"`, Go 1.27.2; before → after): darwin/arm64 gallery 8,287,458 → 8,337,650, notes 7,230,946 → 7,264,562; windows/amd64 gallery 7,945,728 → 7,993,856, notes 6,722,048 → 6,765,568; linux/amd64 gallery 10,481,927 → 10,531,079, notes 9,384,199 → 9,429,255; linux/arm64 gallery 9,634,055 → 9,699,591; the spike is unchanged on all of them.
+
+## D110. Work that was done last frame is not done again (2026-12-21)
+
+**Decision.** Four caches, each keyed by everything its result depends on, and each compared in a test with the work it replaces.
+
+- **A line of text drawn again copies its glyphs** (`ui/glyphlines.go`): the run or the stretch of a paragraph, its generation, the pen's exact x, the smoothing and the atlas's generation. Rich text goes through it too, a stretch of one style at a time. The quads are the same bits. Whoever replaces the atlas's textures drops it (`AtlasSync` and `ShareAtlas` do).
+- **A streamed paragraph is typeset from its last lines on** (macOS, `text/resume_darwin.go`), where nothing before can change what CoreText makes of the text after: a line that starts with an ASCII letter after a space or a newline, no right-to-left line, no bidi control. A streamed Markdown list is parsed from its last item on.
+- **Rows out of view can be left out of a `NavList`** (`NavListOpts.Version`, `NavList.Shown`, `base.ListNav.BeginRows`). `VList` places its items itself; here the app builds rows of any height, so a row's room is what it took when it was last built, and a run of them is one empty box. The keys, paging, type-to-find and reveals go on as if all were there. The row under the pointer, the pressed one and the one with the focus stay built. The app's version says when heights, names or order changed; that frame builds them all.
+- **The damage diff** compares bytes in blocks (D92, amended).
+
+**Numbers** (M4). Glyph lines: listbench −21 % instructions a frame, a finder −25 %, rexlook at rest −19 %; streamed prose a third less on top. Appending 4 bytes to a paragraph of 2 KB, 3.4M → 0.22M cycles; 13 bytes to a list of 8 KB, 227 → 6 µs. A sidebar of 200 conversations, whole frame: at rest 430 → 100 µs, scrolling 690 → 240.
+
+**Checked.** `TestGlyphLineIsItsGlyphs`, `TestGlyphLinesNeverStale`, `TestResumedLayout` (35,000 layouts of twelve scripts), `TestStreamingMatchesWhole`, `TestNavListShownDrawsTheSame` (a random session on two lists, one whole, compared frame by frame).
+
+## D111. Memory that is not in use is given back (2026-12-21)
+
+**Decision.** An app with a window allocates in bursts and then rests, and `phys_footprint` is what the person sees of it. So:
+
+- **The collector is fitted to the app** (`internal/heaptrim`, started by `Run`): the garbage allowed between two collections is half the live heap (at least 8 MB), and once none has run for 2 s, one collection returns the free pages if 4 MB or more can come back. No timer runs while the app does not allocate. `GOGC` in the environment keeps the first from it. A benchmark counts its own collections and does not start it; `app.FitCollector` is for a program that measures an app offscreen.
+- **Large arrays without pointers live outside the Go heap** (`internal/slab`): the text caches, their scratch and the atlas's pixels. In the heap a reservation costs its size again in garbage left lying, whether or not it is ever written; outside, a page costs memory when written, and growing is in place. A `System` frees them in `Close`: no view of its text may be used after.
+- **The textures of images out of view are lent to the system** (`gpu.Renderer.SetPurgeable`, `img/lend.go`; macOS). They count toward the image budget, not in the footprint, and come back in 2 µs with their pixels unless the system ran short, which is an eviction like any other. The back buffer of partial frames rests the same way (D92).
+- **A composer or a text area has room for what people type** (4,000 bytes), not for the longest text it allows.
+
+**Numbers.** 1,500 messages and 400 photos, offscreen, at rest: 248 → 100 MB, peak 360 → 203. A3's client in a scripted session (200 conversations, one of 5,000 items): 162 → 115 MB at rest with the last two merges, 14 of them the harness's.
+
+**What is left.** The driver charges 50 to 56 MB for about a second after any render pass, whatever it drew, and a window that draws holds 3 or 4 drawables (15 MB each at 2400×1560): an app that is drawing in a large window is over 100 MB whatever else it does. A swap chain of our own IOSurfaces would have fewer and smaller buffers; it needs its pacing measured on a 120 Hz display first. Direct3D has the operation for lent textures (`OfferResources`), not used yet.
+
+## D112. What a release is made of (2026-12-21)
+
+**Decision.** `gnui package` (macOS, Windows) compiles with a profile of the framework's own frames (`cmd/gnui/frames.pgo`, renewed by `tools/pgo.sh`); an app's own `default.pgo` wins, and `GOFLAGS=-pgo=off` builds without. A macOS executable's list of pointers is rewritten as chained fixups (`internal/fixchain`), the form Apple's linker writes: the kernel applies them a page at a time as pages are read, and dyld no longer dirties all of `__DATA_CONST` at launch. It reads its result back, and ships the executable as Go linked it when it meets anything it does not know. A program that never measures does not carry the runtime's memory profiler (`allocsite.Link`).
+
+**Numbers.** Profile: −2 to −4 % instructions a frame. Fixups: 3.8 MB less at rest in an app of 32 MB, 1 MB less file.
+
+## D113. The highlighter runs chroma's rules, not chroma (2026-12-21)
+
+**Decision.** `highlight/rules.go` is generated from chroma's compiled rules for the 16 languages; the rules of a lexer state run at once as an automaton made as text needs it, with a small backtracker for groups and for the 9 rules with back references or long lookaheads. chroma is a test dependency, and what the `gnui_chroma_full` tag uses.
+
+**Why.** A token cost a try of each of a state's 30 or so expressions and an allocation for each that failed: 14.4 ms and 98,000 allocations for 8 KB of Go. Now 0.093 ms and none, and 0.7 MB less binary.
+
+**Checked.** The tokens are chroma's: real sources, their prefixes, spliced sources and a fuzz target, in every language.
