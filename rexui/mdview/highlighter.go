@@ -2,6 +2,7 @@ package mdview
 
 import (
 	"bytes"
+	"container/list"
 	"hash/maphash"
 	"slices"
 	"sync"
@@ -62,23 +63,33 @@ type hlEntry struct {
 	size  int
 	refs  int
 	job   *hlJob
+	hash  uint64
+	use   *list.Element // in highlighter.sources
+	gone  bool          // dropped: aliases may still name it, without tokens
 }
 
 type hlAlias struct {
 	last, want *hlEntry
 	seen       uint32
+	key        ui.Key
+	use        *list.Element // in highlighter.blocks
 }
 
 type highlighter struct {
 	byHash  map[uint64]*hlEntry
-	byBlock map[ui.Key]hlAlias
-	seed    maphash.Seed
-	mail    *hlMailbox
-	pool    *highlightPool
-	closed  bool
-	frame   uint32
-	ack     bool
-	sim     bool
+	byBlock map[ui.Key]*hlAlias
+	// The entries of the maps, the least lately used first: a full map gives
+	// one up for every new block that scrolls into view. (Lists of their own,
+	// not in here: a queued job's entry points to its list, and must not keep a
+	// discarded view.)
+	sources, blocks *list.List
+	seed            maphash.Seed
+	mail            *hlMailbox
+	pool            *highlightPool
+	closed          bool
+	frame           uint32
+	ack             bool
+	sim             bool
 }
 
 func (p *highlightPool) start() {
@@ -249,57 +260,61 @@ func (h *highlighter) init() {
 		}
 	}
 	h.byHash = make(map[uint64]*hlEntry)
-	h.byBlock = make(map[ui.Key]hlAlias)
+	h.byBlock = make(map[ui.Key]*hlAlias)
+	h.sources, h.blocks = list.New(), list.New()
 	h.seed = maphash.MakeSeed()
 	h.mail = &hlMailbox{wake: platform.Wake}
 }
 
+// drop forgets source e, cancelling its job if it has not run.
 func (h *highlighter) drop(e *hlEntry) {
+	if e.gone {
+		return
+	}
+	e.gone = true
 	h.pool.cancel(e.job)
 	h.mail.mu.Lock()
 	h.mail.bytes -= e.size
 	e.size, e.toks = 0, nil
 	h.mail.mu.Unlock()
-	for k, a := range h.byBlock {
-		if a.last == e {
-			a.last = nil
-		}
-		if a.want == e {
-			a.want = nil
-		}
-		h.byBlock[k] = a
+	delete(h.byHash, e.hash)
+	h.sources.Remove(e.use)
+}
+
+// release ends block a's claim on the source it waits for; nobody else waiting
+// cancels it.
+func (h *highlighter) release(a *hlAlias) {
+	e := a.want
+	a.want = nil
+	if e == nil || e.gone {
+		return
+	}
+	if e.refs--; e.refs == 0 && !e.ready.Load() {
+		h.drop(e)
 	}
 }
 
-func (h *highlighter) removeBlock(key ui.Key) {
-	a := h.byBlock[key]
-	delete(h.byBlock, key)
-	if e := a.want; e != nil {
-		e.refs--
-		if e.refs == 0 && !e.ready.Load() {
-			h.drop(e)
-			for hash, entry := range h.byHash {
-				if entry == e {
-					delete(h.byHash, hash)
-					break
-				}
-			}
-		}
-	}
+func (h *highlighter) removeBlock(a *hlAlias) {
+	delete(h.byBlock, a.key)
+	h.blocks.Remove(a.use)
+	h.release(a)
 }
 
 // forget ages aliases by their own use, independently of shared content.
 func (h *highlighter) forget(frame uint32) {
-	for k, a := range h.byBlock {
-		if frame-a.seen > 120 {
-			h.removeBlock(k)
+	for el := h.blocks.Front(); el != nil; el = h.blocks.Front() {
+		a := el.Value.(*hlAlias)
+		if frame-a.seen <= 120 {
+			break
 		}
+		h.removeBlock(a)
 	}
-	for k, e := range h.byHash {
-		if frame-e.seen > 120 {
-			h.drop(e)
-			delete(h.byHash, k)
+	for el := h.sources.Front(); el != nil; el = h.sources.Front() {
+		e := el.Value.(*hlEntry)
+		if frame-e.seen <= 120 {
+			break
 		}
+		h.drop(e)
 	}
 }
 
@@ -308,7 +323,9 @@ func (h *highlighter) tokens(c *ui.Context, key ui.Key, lang highlight.Lang, src
 		return nil
 	}
 	if lang == highlight.Plain || len(src) == 0 || len(src) > highlight.MaxSource {
-		h.removeBlock(key)
+		if a := h.byBlock[key]; a != nil {
+			h.removeBlock(a)
+		}
 		return nil
 	}
 	h.init()
@@ -319,20 +336,20 @@ func (h *highlighter) tokens(c *ui.Context, key ui.Key, lang highlight.Lang, src
 		h.mail.notified = false
 		h.mail.mu.Unlock()
 	}
-	a, exists := h.byBlock[key]
-	if !exists && len(h.byBlock) >= maxEntries {
-		h.forget(frame)
+	a := h.byBlock[key]
+	if a == nil {
 		if len(h.byBlock) >= maxEntries {
-			oldest := ^ui.Key(0)
-			age := uint32(0)
-			for k, b := range h.byBlock {
-				if d := frame - b.seen; d > age || d == age && k < oldest {
-					oldest, age = k, d
-				}
+			h.forget(frame)
+			if len(h.byBlock) >= maxEntries {
+				h.removeBlock(h.blocks.Front().Value.(*hlAlias))
 			}
-			h.removeBlock(oldest)
 		}
+		a = &hlAlias{key: key}
+		a.use = h.blocks.PushBack(a)
+		h.byBlock[key] = a
 	}
+	a.seen = frame
+	h.blocks.MoveToBack(a.use)
 	hash := maphash.Bytes(h.seed, src) ^ uint64(lang)*0x9E3779B97F4A7C15
 	if h.sim {
 		hash = 14695981039346656037
@@ -343,38 +360,19 @@ func (h *highlighter) tokens(c *ui.Context, key ui.Key, lang highlight.Lang, src
 	}
 	e := h.byHash[hash]
 	if a.want != e || e == nil {
-		if old := a.want; old != nil {
-			old.refs--
-			if old.refs == 0 && !old.ready.Load() {
-				h.drop(old)
-				for hk, entry := range h.byHash {
-					if entry == old {
-						delete(h.byHash, hk)
-						break
-					}
-				}
-			}
-		}
-		a.want = nil
+		h.release(a)
 		if e == nil {
 			if len(h.byHash) >= maxEntries {
 				h.forget(frame)
 				if len(h.byHash) >= maxEntries {
-					oldest := ^uint64(0)
-					age := uint32(0)
-					for hk, entry := range h.byHash {
-						if d := frame - entry.seen; d > age || d == age && hk < oldest {
-							oldest, age = hk, d
-						}
-					}
-					h.drop(h.byHash[oldest])
-					delete(h.byHash, oldest)
+					h.drop(h.sources.Front().Value.(*hlEntry))
 				}
 			}
 			// Failed admission has no entry or source allocation.
 			e = h.pool.submit(h.mail, lang, src)
 			if e != nil {
-				e.seen = frame
+				e.hash, e.seen = hash, frame
+				e.use = h.sources.PushBack(e)
 				h.byHash[hash] = e
 			}
 		}
@@ -383,14 +381,13 @@ func (h *highlighter) tokens(c *ui.Context, key ui.Key, lang highlight.Lang, src
 			e.refs++
 		}
 	}
-	a.seen = frame
 	if e != nil {
 		e.seen = frame
+		h.sources.MoveToBack(e.use)
 		if e.ready.Load() {
 			a.last = e
 		}
 	}
-	h.byBlock[key] = a
 	if a.last != nil {
 		return clipTokens(a.last.toks, uint32(len(src)))
 	}
@@ -411,6 +408,7 @@ func (h *highlighter) close() {
 		}
 	}
 	h.byHash, h.byBlock = nil, nil
+	h.sources, h.blocks = nil, nil
 	if h.pool != nil && h.pool.sim != nil {
 		h.pool.sim.Close()
 		<-h.pool.stopped
