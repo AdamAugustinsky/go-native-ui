@@ -247,6 +247,15 @@ type CompletionRecipe struct {
 	// points; Radius is the panel's corner radius and RowRadius a row's;
 	// MinW the narrowest the list is.
 	RowH, Pad, RowPad, Gap, Radius, RowRadius, MinW float32
+	// Away is the room between the list and the editor it is placed
+	// outside of (CompletionOpts.Exclude), in points.
+	Away float32
+	// Columns sets the titles in a column as wide as the widest (at most
+	// two fifths of the list) and the details in one after it, both from
+	// their leading edge, so that a list of commands reads as a table;
+	// otherwise a detail ends at the row's trailing edge, as a menu's key
+	// equivalent does.
+	Columns bool
 	// Selected is the highlighted row's fill while the window is key,
 	// SelectedInactive in one that is not; Text and Detail colour an
 	// ordinary row, OnSelected a highlighted one's (its detail too).
@@ -302,12 +311,19 @@ func completion(k *base.Kit, label string, st *CompletionState, items []Completi
 	rowH, pad, rowPad, gap := pt(sc, rc.RowH), pt(sc, rc.Pad), pt(sc, rc.RowPad), pt(sc, rc.Gap)
 	// the widest row: icon, title, detail
 	w := pt(sc, o.Width)
+	ts, ds := r.Styles[theme.StyleBody].Font, r.Styles[theme.StyleCallout].Font
+	var titleW float32 // the titles' column (Columns)
+	if rc.Columns && items != nil {
+		for i := 0; i < n; i++ {
+			titleW = max(titleW, k.TextWidth(ts, items[i].Title))
+		}
+		titleW = theme.Snap(titleW + 1)
+	}
 	if o.Width <= 0 {
-		ts, ds := r.Styles[theme.StyleBody].Font, r.Styles[theme.StyleCallout].Font
 		var widest float32
 		iconW, _ := k.IconSize(icon.Check)
 		for i := 0; i < n; i++ {
-			rw := k.TextWidth(ts, completionTitle(items, strs, i)) + 2*rowPad
+			rw := max(k.TextWidth(ts, completionTitle(items, strs, i)), titleW) + 2*rowPad
 			if items != nil {
 				if items[i].Detail != "" {
 					rw += gap + k.TextWidth(ds, items[i].Detail)
@@ -320,6 +336,7 @@ func completion(k *base.Kit, label string, st *CompletionState, items []Completi
 		}
 		w = max(theme.Snap(widest+2*pad), pt(sc, rc.MinW))
 	}
+	titleW = min(titleW, theme.Snap(w*2/5))
 
 	// bring the highlight into view when it changes (the keyboard, the
 	// pointer, a reset) or when the list holds fewer or more rows than it did
@@ -356,13 +373,15 @@ func completion(k *base.Kit, label string, st *CompletionState, items []Completi
 		place = ui.PlaceAbove
 	}
 	anchor := caret
+	var away float32
 	if ex := o.Exclude; ex[2] > ex[0] && ex[3] > ex[1] { // outside the editor: against its edge, at the caret's x
 		anchor = [4]float32{caret[0], ex[1], max(caret[2], caret[0]), ex[3]}
+		away = pt(sc, rc.Away)
 	}
 	// in the usable area: a list that fits on neither side is bounded to the
 	// room ui finds (OverlayOpts.Fit: the window's margin and insets, the
 	// window's buttons) and its rows are cut at the panel's edge
-	c.NextOverlay(ui.OverlayOpts{NoFocus: true, Dismiss: dismiss, AvoidHosts: true, Fit: true})
+	c.NextOverlay(ui.OverlayOpts{NoFocus: true, Dismiss: dismiss, AvoidHosts: true, Fit: true, Gap: away})
 	c.NextSize(ui.Px(w), ui.Children(0))
 	ov := c.BeginOverlay(okey, ui.OverlayPopup, anchor, place)
 	sig.Dismissed = ov.Dismissed
@@ -417,7 +436,11 @@ func completion(k *base.Kit, label string, st *CompletionState, items []Completi
 		if items != nil && items[i].HasIcon {
 			k.Icon(items[i].Icon, fg)
 		}
-		c.NextSize(ui.TextSize(0), ui.Px(rowH))
+		tw := ui.TextSize(0)
+		if titleW > 0 {
+			tw = ui.Px(titleW)
+		}
+		c.NextSize(tw, ui.Px(rowH))
 		c.NextFont(r.Styles[theme.StyleBody].Font)
 		c.NextTextColor(fg)
 		c.BoxKeyed(ui.DrawText|ui.FadeOverflowX, ui.KeyN(rkey, 1), base.StrBytes(completionTitle(items, strs, i)))
@@ -427,8 +450,10 @@ func completion(k *base.Kit, label string, st *CompletionState, items []Completi
 			c.NextSize(ui.Grow(1), ui.Px(rowH))
 			c.NextFont(r.Styles[theme.StyleCallout].Font)
 			c.NextTextColor(fg2)
-			c.NextAlign(ui.AlignRight)
-			c.BoxKeyed(ui.DrawText|ui.FadeOverflowX, ui.KeyN(rkey, 2), base.StrBytes(items[i].Detail))
+			if titleW == 0 {
+				c.NextAlign(ui.AlignRight)
+			}
+			c.BoxKeyed(ui.DrawText|ui.EllipsisOverflowX, ui.KeyN(rkey, 2), base.StrBytes(items[i].Detail))
 		}
 		c.Pop()
 		s := c.Signal(row)

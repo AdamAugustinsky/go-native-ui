@@ -17,6 +17,9 @@ type DialogOpts struct {
 	// (0: the plain titlebar's height, 32: under the titlebar, as a sheet is
 	// attached to it). Pass the toolbar's height under a taller toolbar.
 	Top float32
+	// Center puts the sheet in the middle of the window, whatever its
+	// height and the window's, instead of hanging it from Top.
+	Center bool
 	// Dim is what covers the window behind the sheet, fading in with it: 0
 	// is DialogLook.Scrim (T3 Code's dialog backdrop), a positive value lays
 	// black at that opacity instead (Zap's floating panels take 0.16), and a
@@ -106,7 +109,8 @@ type Dialog struct {
 	open    *bool
 	okey    ui.Key // the overlay's key
 	opening bool
-	dimmed  bool // the content is in a floating box over the dim (DimBackdrop)
+	settle  float32 // DialogOpts.Center: room under the sheet that keeps it above the middle while it opens
+	dimmed  bool    // the content is in a floating box over the dim (DimBackdrop)
 	defSeen bool
 	onAct   bool // the focus is on an action built earlier
 	rowOpen bool
@@ -198,7 +202,14 @@ func BeginDialog(k *base.Kit, label string, open *bool, o DialogOpts) Dialog {
 	if !overlayTravels(k) { // the system's Reduce Motion: the fade alone
 		slide = 0
 	}
-	c.NextSize(ui.Pct(1), ui.Px(theme.Snap(max(k.Pt(top)-slide, 0))))
+	if o.Center {
+		// the room above and below is shared (EndDialog's "below"); twice the
+		// slide under the sheet holds it that much above the middle
+		c.NextSize(ui.Pct(1), ui.Pct(1))
+		d.settle = theme.Snap(2 * slide)
+	} else {
+		c.NextSize(ui.Pct(1), ui.Px(theme.Snap(max(k.Pt(top)-slide, 0))))
+	}
 	c.Box(0, "above")
 	c.NextSize(ui.Pct(1), ui.Children(1))
 	c.NextAxis(ui.AxisX)
@@ -328,6 +339,10 @@ func EndDialog(k *base.Kit, d *Dialog) {
 	c.Pop() // row
 	c.NextSize(ui.Pct(1), ui.Pct(1))
 	c.Box(0, "below")
+	if d.settle > 0 {
+		c.NextSize(ui.Pct(1), ui.Px(d.settle))
+		c.Box(0, "settle")
+	}
 	if d.dimmed {
 		c.Pop()
 	}
