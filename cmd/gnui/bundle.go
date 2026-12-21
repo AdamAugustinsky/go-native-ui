@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"gonativeui/internal/fixchain"
 )
 
 // buildOptions say how buildBundle assembles an application bundle.
@@ -86,7 +88,31 @@ func buildExecutable(c *Config, out string, o buildOptions) error {
 	if outp, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go build (darwin/%s) failed:\n%s", darwinArch, strings.TrimSpace(string(outp)))
 	}
+	if !o.Dev {
+		return chainFixups(out, o.Log)
+	}
 	return nil
+}
+
+// chainFixups makes most of a release executable's data clean memory
+// (internal/fixchain); signing comes after it. It only saves memory, so an
+// executable it does not know how to rewrite ships as Go linked it.
+func chainFixups(exe string, log io.Writer) error {
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		return err
+	}
+	out, st, err := fixchain.Rewrite(b)
+	if err != nil {
+		if log != nil {
+			fmt.Fprintf(log, "the executable keeps Go's dyld information: %v\n", err)
+		}
+		return nil
+	}
+	if log != nil {
+		fmt.Fprintf(log, "chained %d pointers, %.1f -> %.1f MB\n", st.Rebases+st.Binds, float64(st.Before)/1e6, float64(st.After)/1e6)
+	}
+	return os.WriteFile(exe, out, 0o755)
 }
 
 // buildBundle writes the application bundle for c to o.Out and returns the
