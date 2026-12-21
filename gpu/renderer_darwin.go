@@ -36,9 +36,9 @@ const ringSlots = 3
 // stageFloor is the smallest staging buffer: glyph updates are small.
 const stageFloor = 64 << 10
 
-// stageAlign is the alignment of a staged block and of its rows, which the
-// GPU reads as a texture (copy_darwin.go). Every Apple silicon Mac asks for
-// 16 bytes; initCopies checks.
+// stageAlign is the least alignment of a staged block and of its rows, which
+// the GPU reads as a texture (copy_darwin.go); a device may ask for more
+// (copyKit.align; an M4 does not).
 const stageAlign = 16
 
 // stageCalmFrames is how many frames in a row a slot must stage at most a
@@ -615,8 +615,10 @@ func (r *Renderer) stage(t TextureID, plane uint8, x, y, w, h int, pixels []byte
 	}
 	s := &r.slots[r.next]
 	r.retire(s) // the slot's last frame and upload are done with its staging buffer (Encode waits for the same)
-	row := (w*bpp + stageAlign - 1) &^ (stageAlign - 1)
-	off := (s.stageLen + stageAlign - 1) &^ (stageAlign - 1)
+	r.initCopies()
+	align := max(r.cp.align, stageAlign) // a power of two
+	row := (w*bpp + align - 1) &^ (align - 1)
+	off := (s.stageLen + align - 1) &^ (align - 1)
 	if off+row*h > s.stageCap {
 		r.growStage(s, off+row*h)
 	}
@@ -687,7 +689,7 @@ func (r *Renderer) flushStaged(s *ringSlot) {
 	F := objc.F
 	pool := F.Call0(objc.PoolPush)
 	ucb := objc.Retain(objc.Send(r.queue, rsCommandBuf))
-	draws := r.initCopies() && r.cp.align == stageAlign
+	draws := r.initCopies()
 	enc, into := objc.ID(0), objc.ID(0) // the open pass and its texture
 	blit := objc.ID(0)                  // the encoder without the pipelines
 	for i := range s.copies {
