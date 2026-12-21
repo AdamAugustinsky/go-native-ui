@@ -1,0 +1,13 @@
+# Zap's demo (zapfast -- -demo): conversations opened and scrolled, pictures
+# on screen, a search, and back.
+click ListItem "Ada Lovelace"
+click ListItem "Rust Berlin"
+click ListItem "Margaret Hamilton"
+click ListItem "Family"
+click ListItem "Grace Hopper"
+click SearchField Search
+type branch
+settle
+key escape
+click ListItem "Ada Lovelace"
+settle

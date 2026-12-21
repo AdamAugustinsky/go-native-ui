@@ -1,0 +1,21 @@
+# A person's few minutes in the notes example, as its benchmark's session.
+click TextField "New note"
+type "Water the plants"
+key enter
+click TextField "New note"
+type "Book a table"
+click Button Add
+click ListItem "Launch meeting"
+key down x 4
+key up x 4
+click Switch "Newest first"
+settle
+click Switch "Newest first"
+settle
+click SearchField Search
+type book
+key escape
+click Button Sidebar
+settle
+click Button Sidebar
+settle

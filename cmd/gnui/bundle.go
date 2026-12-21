@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"gonativeui/internal/fixchain"
 )
 
 // buildOptions say how buildBundle assembles an application bundle.
@@ -20,6 +22,8 @@ type buildOptions struct {
 	Out     string // path of the .app to write (replaced if it exists)
 	Log     io.Writer
 	Verbose bool
+
+	profile string // the file for go build -pgo, "" for the build's own choice (goBuild sets it)
 }
 
 // darwinArch is the one architecture gnui builds: macOS means Apple silicon
@@ -49,6 +53,9 @@ func buildArgs(c *Config, out string, o buildOptions) []string {
 	tags := o.Tags
 	if !o.Dev {
 		args = append(args, "-trimpath")
+		if o.profile != "" {
+			args = append(args, "-pgo="+o.profile)
+		}
 		ld = strings.TrimSpace("-s -w " + ld)
 		if !hasTag(tags, releaseTag) {
 			tags = strings.Trim(tags+","+releaseTag, ",")
@@ -73,20 +80,62 @@ func hasTag(list, tag string) bool {
 	return false
 }
 
-// buildExecutable builds the main package for darwin/arm64 with cgo off.
-func buildExecutable(c *Config, out string, o buildOptions) error {
+// goBuild builds the main package for one target with cgo off, a release with
+// the profile of the framework's frames (pgo.go).
+func goBuild(c *Config, goos, arch, out string, o buildOptions) error {
 	goBin, err := goTool()
 	if err != nil {
 		return fmt.Errorf("go not found: put the Go toolchain on PATH or set GNUI_GO (%w)", err)
 	}
-	args := buildArgs(c, out, o)
-	cmd := exec.Command(goBin, args...)
+	if !o.Dev {
+		dir, err := os.MkdirTemp("", "gnui-pgo-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		if o.profile, err = frameProfile(c, dir); err != nil {
+			return err
+		}
+	}
+	cmd := exec.Command(goBin, buildArgs(c, out, o)...)
 	cmd.Dir = c.dir
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=darwin", "GOARCH="+darwinArch)
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+arch)
 	if outp, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("go build (darwin/%s) failed:\n%s", darwinArch, strings.TrimSpace(string(outp)))
+		return fmt.Errorf("go build (%s/%s) failed:\n%s", goos, arch, strings.TrimSpace(string(outp)))
 	}
 	return nil
+}
+
+// buildExecutable builds the main package for darwin/arm64.
+func buildExecutable(c *Config, out string, o buildOptions) error {
+	if err := goBuild(c, "darwin", darwinArch, out, o); err != nil {
+		return err
+	}
+	if !o.Dev {
+		return chainFixups(out, o.Log)
+	}
+	return nil
+}
+
+// chainFixups makes most of a release executable's data clean memory
+// (internal/fixchain); signing comes after it. It only saves memory, so an
+// executable it does not know how to rewrite ships as Go linked it.
+func chainFixups(exe string, log io.Writer) error {
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		return err
+	}
+	out, st, err := fixchain.Rewrite(b)
+	if err != nil {
+		if log != nil {
+			fmt.Fprintf(log, "the executable keeps Go's dyld information: %v\n", err)
+		}
+		return nil
+	}
+	if log != nil {
+		fmt.Fprintf(log, "chained %d pointers, %.1f -> %.1f MB\n", st.Rebases+st.Binds, float64(st.Before)/1e6, float64(st.After)/1e6)
+	}
+	return os.WriteFile(exe, out, 0o755)
 }
 
 // buildBundle writes the application bundle for c to o.Out and returns the
