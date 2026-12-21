@@ -4,9 +4,11 @@ package gpu
 
 import (
 	"errors"
+	"math/rand/v2"
 	"runtime"
 	"testing"
 	"time"
+	"unsafe"
 
 	"gonativeui/internal/ffi"
 	"gonativeui/internal/objc"
@@ -773,5 +775,55 @@ func TestAFreedTextureGoesWithoutAnotherFrame(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if n := wakeCompletions.Load() - before; n != 1 {
 		t.Errorf("%d completion wakes for one freed texture, want 1", n)
+	}
+}
+
+// Stage writes exactly the texels it is given, for every byte value, at any
+// place and size, and nothing around them: its copy is a render pass
+// (copy_darwin.go), whose rounding must give back each byte.
+func TestStageWritesExactTexels(t *testing.T) {
+	r := newTestRenderer(t)
+	rng := rand.New(rand.NewPCG(1, 2))
+	const w, h = 517, 301
+	for _, k := range []struct {
+		kind TextureKind
+		bpp  int
+	}{{TexR8, 1}, {TexRGBA8, 4}} {
+		tex := r.NewTexture(k.kind, w, h)
+		want := make([]byte, w*h*k.bpp)
+		for i := range want {
+			want[i] = byte(i * 7)
+		}
+		r.Upload(tex, 0, 0, w, h, want, w*k.bpp)
+		var list DrawList
+		out := make([]byte, 8*8*4)
+		for frame := range 12 {
+			for range 5 {
+				bw, bh := 1+rng.IntN(w/2), 1+rng.IntN(h/2)
+				if frame == 0 {
+					bw, bh = w, h // the whole texture
+				}
+				x, y := rng.IntN(w-bw+1), rng.IntN(h-bh+1)
+				stride := bw*k.bpp + rng.IntN(9)
+				pix := make([]byte, stride*bh)
+				for i := range pix {
+					pix[i] = byte(rng.Uint32())
+				}
+				r.Stage(tex, x, y, bw, bh, pix, stride)
+				for row := range bh {
+					copy(want[((y+row)*w+x)*k.bpp:][:bw*k.bpp], pix[row*stride:])
+				}
+			}
+			r.RenderToRGBA(8, 8, black, &list, out)
+			got := make([]byte, len(want))
+			i, _ := r.ids.lookup(tex)
+			argRegion(objc.F.Reset().Arg(uintptr(r.textures[i])).Arg(uintptr(rsGetBytes)).
+				Arg(uintptr(unsafe.Pointer(&got[0]))).Arg(uintptr(w*k.bpp)), 0, 0, w, h).Arg(0).Call(objc.MsgSend)
+			for i := range want {
+				if got[i] != want[i] {
+					t.Fatalf("%d bytes a texel, frame %d: texel %d,%d is %d, want %d", k.bpp, frame, i/k.bpp%w, i/k.bpp/w, got[i], want[i])
+				}
+			}
+		}
 	}
 }

@@ -212,3 +212,39 @@ func TestEveryTextureWriteIsLogged(t *testing.T) {
 	r.FreeTexture(a)
 	logged("FreeTexture", a)
 }
+
+// A back buffer that rests and wakes keeps the frame drawn into it, and one
+// whose memory the system took meanwhile says so. A frame is done only once
+// the GPU has run it.
+func TestBackBufferRests(t *testing.T) {
+	r := newTestRenderer(t)
+	const w, h = 320, 200
+	pool := objc.F.Call0(objc.PoolPush)
+	defer objc.F.Call1(objc.PoolPop, pool)
+	back := r.NewBackBuffer(w, h)
+	defer r.ReleaseBackBuffer(back)
+	var list DrawList
+	list.Add(solid(20, 30, 200, 150, 0x3377BBFF))
+	cb := objc.Send(r.queue, rsCommandBuf)
+	r.EncodeDamaged(uintptr(cb), 0, back, w, h, black, &list, &Damage{Full: true})
+	used := r.Serial()
+	if r.FrameDone(used) {
+		t.Fatal("a frame not committed yet is done")
+	}
+	objc.Send(cb, rsCommit)
+	objc.Send(cb, rsWait)
+	if !r.FrameDone(used) {
+		t.Fatal("a completed frame is not done")
+	}
+	ref, got := make([]byte, w*h*4), make([]byte, w*h*4)
+	r.RestBackBuffer(back)
+	if r.WakeBackBuffer(back) { // the system may take it at any time
+		if x, y, ok := r.CheckBackBuffer(back, w, h, black, &list, ref, got); !ok {
+			t.Fatalf("the contents changed at %d,%d", x, y)
+		}
+	}
+	objc.Send1(objc.ID(back), rsPurgeable, 4) // Empty: what taking its memory does
+	if r.WakeBackBuffer(back) {
+		t.Fatal("an emptied back buffer says it kept its contents")
+	}
+}

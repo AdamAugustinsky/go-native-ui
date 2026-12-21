@@ -26,7 +26,7 @@ func pixelSigs(l *DrawList, writes []TextureWrite, changed bool) []uint64 {
 	for k := range l.Quads {
 		q := &l.Quads[k]
 		b := quadBounds(q, dmW, dmH)
-		v := quadHash(q, l.Backdrops)
+		v := uint64(quadHash(q, l.Backdrops))
 		switch {
 		case q.Mode == ModeBackdrop:
 			if int(q.Tex) < len(l.Backdrops) {
@@ -54,7 +54,7 @@ func pixelSigs(l *DrawList, writes []TextureWrite, changed bool) []uint64 {
 
 func backdropHash(b Backdrop) uint64 {
 	q := Quad{Rect: [4]float32{b.Sigma, b.Down, float32(b.Tint), b.Mix}, Color: [4]uint32{b.Base}}
-	return quadHash(&q, nil)
+	return uint64(quadHash(&q, nil))
 }
 
 func inDamage(d *Damage, x, y int) bool {
@@ -416,3 +416,34 @@ func TestDamageAllocatesNothing(t *testing.T) {
 		t.Errorf("%v allocations per pair of frames", n)
 	}
 }
+
+// Diff and Keep, which swap the lists' buffers, find the damage that Frame,
+// which copies the list, finds; a frame after a Diff without its Keep is
+// Full.
+func TestDamageKeepSwapsTheList(t *testing.T) {
+	rng := rand.New(rand.NewPCG(5, 6))
+	var copies, swaps DamageTracker
+	l := randList(rng, 30)
+	var drawn DrawList
+	for frame := range 400 {
+		drawn.Quads = append(drawn.Quads[:0], l.Quads...)
+		drawn.Backdrops = append(drawn.Backdrops[:0], l.Backdrops...)
+		a := copies.Frame(l, 64, 48, black4, 0, nil)
+		b := swaps.Diff(&drawn, 64, 48, black4, 0, nil)
+		if a != b {
+			t.Fatalf("frame %d: %+v copied, %+v swapped", frame, a, b)
+		}
+		swaps.Keep(&drawn)
+		swaps.Keep(&drawn) // again: nothing
+		if len(drawn.Quads) != 0 || len(drawn.Backdrops) != 0 {
+			t.Fatal("Keep left the list its contents")
+		}
+		l = randEdit(rng, l)
+	}
+	swaps.Diff(l, 64, 48, black4, 0, nil)
+	if d := swaps.Diff(l, 64, 48, black4, 0, nil); !d.Full {
+		t.Fatalf("after a Diff without its Keep: %+v, want Full", d)
+	}
+}
+
+var black4 = [4]float32{0, 0, 0, 1}

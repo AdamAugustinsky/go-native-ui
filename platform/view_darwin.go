@@ -171,13 +171,16 @@ func viewTrimDrawables(c *ffi.CB) {
 
 // trimDrawables gives back the drawables of a window idle for trimAfterNs
 // (see trimAfterNs). A window drawing again, or not driven by a metal link,
-// keeps them: its next pause asks again.
+// keeps them: its next pause asks again. A hidden window (trimHidden) gives
+// them back whatever its link does: a frame it asked for may never come, so
+// the link never pauses, or Hide replaced the link.
 func (w *Window) trimDrawables() {
 	w.trimDue = false
-	if !w.metalLink || !w.linkPaused || w.live || w.frameLayer == 0 {
+	hidden := w.visible == 0 || !objc.SendBool(w.win, selIsVisible)
+	if w.live || w.frameLayer == 0 || !hidden && (!w.metalLink || !w.linkPaused) {
 		return
 	}
-	if left := trimAfter - (Now() - w.lastFrameT); left > 0 {
+	if left := trimAfter - (Now() - max(w.lastFrameT, w.lastTakeT)); left > 0 {
 		w.scheduleTrim(left) // it drew since the request
 		return
 	}
@@ -191,8 +194,26 @@ func (w *Window) trimDrawables() {
 	}
 	objc.F.Reset().Arg(uintptr(w.frameLayer)).Arg(uintptr(selSetDrawableSize)).ArgPoint(other, other).Call(objc.MsgSend)
 	objc.F.Reset().Arg(uintptr(w.frameLayer)).Arg(uintptr(selSetDrawableSize)).ArgPoint(dw, dh).Call(objc.MsgSend)
-	w.trims++
+	w.trims, w.trimT = w.trims+1, Now()
+	if w.onIdle != nil {
+		w.onIdle()
+	}
 }
+
+// trimHidden asks for the trim of a window that was hidden or covered, unless
+// it drew nothing since the last one; a frame drawn while hidden asks again
+// (takeDrawable).
+func (w *Window) trimHidden() {
+	if max(w.lastFrameT, w.lastTakeT) > w.trimT {
+		w.scheduleTrim(trimAfter)
+	}
+}
+
+// SetIdleHandler registers fn to be called, on the main thread and outside
+// any frame, each time the window has been idle long enough to give back its
+// spare drawables (trimAfterNs), so that its owner can give back what only
+// drawing needs. It costs no wakeup of its own. nil removes it. macOS only.
+func (w *Window) SetIdleHandler(fn func()) { w.onIdle = fn }
 
 // cancelTrim drops a pending trimDrawables request (the window closes).
 func (w *Window) cancelTrim() {
@@ -315,6 +336,10 @@ func (n Native) window() *Window {
 func (w *Window) takeDrawable() (drawable uintptr, linked bool) {
 	d := w.drawable
 	w.drawable = 0
+	w.lastTakeT = Now()
+	if w.visible == 0 {
+		w.trimHidden()
+	}
 	if !w.metalLink && w.relinkAfterDraw && !w.live {
 		// The first frame after unlinkHidden: from the layer; the view
 		// link's next tick, after this present, attaches the metal link.

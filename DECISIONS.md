@@ -1395,7 +1395,13 @@ So a partial frame drawn into a retained back buffer and copied to the drawable 
 - **Cost:** a back buffer is 4 bytes a pixel per window (27 MB at 3360×2040) for as long as the window is open; an idle trim gives back drawables, not it.
 - **Checked:** `TestPartialFramesInAWindow` runs a real window of widgets through the loop with the check on: 211 frames, 210 partial, 36 not presented, none different. The check itself was tested by halving a damage rectangle, which it reported from the sixth frame on. `TestIdleWindowGivesBackDrawables` now expects the last presented frame's drawable on screen, not the last one built.
 
-**Not done:** the Linux and Windows backends (whole frames there, as before); dropping the back buffer of a window hidden for long.
+**Not done:** the Linux and Windows backends (whole frames there, as before).
+
+**Amended (2026-12-21): no blits, and a back buffer that rests.** Measured on an M4 with macOS 27.3 (`phys_footprint`).
+- **The driver charges a process for each kind of GPU work it does**, while it did some in the last 1.1 s or so, whatever the size: 56 MB for render passes, and 42.5 MB more from the first blit encoder on. The clear, the copy to the drawable and `Stage`'s uploads are therefore render passes (`gpu/copy_darwin.go`): the backdrop's `bd_down` at a scale of 1, which writes back the bytes it reads. The clear is the first draw of the damage pass, from a 1×1 tile. `TestStageWritesExactTexels` covers the uploads.
+- **The back buffer is volatile (purgeable) while nothing reads it:** from the idle trim on, and from the eighth frame of a run that goes straight to the drawable. It keeps its contents unless the system takes the memory, and then the next frame is whole.
+- **A hidden window is trimmed too** (drawables and back buffer), 5 s after its last frame, and draws at most ten times a second when no frame source paces it.
+- **The diff** compares bytes in blocks, and swaps the list with the tracker (`Diff`, `Keep`) where it copied it.
 
 ## D93. Opaque covers: what a pane's opaque fill hides is not shaded (2026-10-31)
 
