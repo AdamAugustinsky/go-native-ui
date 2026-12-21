@@ -288,13 +288,27 @@ func compile(enc *lucide.Encoder, elems [][2]json.RawMessage) error {
 		if err != nil {
 			return err
 		}
+		segs, err := parsePath(d)
+		if err != nil {
+			return fmt.Errorf("%s: %w", tag, err)
+		}
 		var flags byte
 		if f := attrs["fill"]; f != "" && f != "none" {
 			flags |= lucide.FlagFill
 		}
-		if err := enc.Path(d, flags); err != nil {
-			return fmt.Errorf("%s: %w", tag, err)
+		enc.Begin(flags)
+		for _, sg := range segs {
+			pts := make([]int32, len(sg.pts))
+			for i, v := range sg.pts {
+				q := math.Round(v * 64)
+				if q < -64*lucide.Grid || q > 2*64*lucide.Grid {
+					return fmt.Errorf("%s %q: coordinate %g out of range", tag, d, v)
+				}
+				pts[i] = int32(q)
+			}
+			enc.Op(sg.op, pts...)
 		}
+		enc.End()
 	}
 	return nil
 }

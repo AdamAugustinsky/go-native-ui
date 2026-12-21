@@ -22,8 +22,7 @@
 //     the text colour (SourceLucide). Its image is a whole number of pixels on
 //     a side at the window's scale, drawn at that size, so a 16 pt icon is
 //     16×16 px at 1× and 32×32 px at 2×.
-//   - Brand marks also rasterise from outlines into that atlas (SourceBrand),
-//     and so do an app's own drawings (Draw, SourceDrawing).
+//   - Brand marks also rasterise from outlines into that atlas (SourceBrand).
 //   - Without a Lucide name, or with a name the set lacks, the SF Symbol is
 //     rasterised through AppKit into the same atlas (SourceImage; macOS).
 //   - Failing that, the Segoe codepoint is set as text in the symbol font if the
@@ -84,8 +83,7 @@ type ID uint16
 // with Symbol, Segoe and Fallback and no Lucide name draws the system's
 // symbols.
 type Spec struct {
-	brand   *brandMark
-	drawing *Drawing
+	brand *brandMark
 	// Lucide is the name of a Lucide icon ("search"; the files of
 	// lucide-static, aliases included), drawn on every system; empty for
 	// none.
@@ -101,7 +99,7 @@ type Spec struct {
 	// Fallback is a glyph of the system UI font, used where no symbol is
 	// available; 0 for none.
 	Fallback rune
-	// Pt is the size in points: a Lucide icon's, brand mark's or drawing's side, an SF
+	// Pt is the size in points: a Lucide or brand icon's side, an SF
 	// Symbol's point size, or a glyph's font size.
 	Pt float32
 	// Weight is the weight as NSFontWeight: 0 regular, 0.23 medium, 0.3
@@ -130,8 +128,6 @@ const (
 	SourceLucide
 	// SourceBrand: a brand mark, rasterised into the atlas.
 	SourceBrand
-	// SourceDrawing: an app's Drawing, rasterised into the atlas.
-	SourceDrawing
 )
 
 // TextSystem is what an Atlas needs from the text system; *text.System
@@ -369,21 +365,6 @@ func (a *Atlas) rasterOne(i int) {
 			return
 		}
 		a.overflow(sp.brand.name, side, side)
-	}
-	if d := sp.drawing; d != nil {
-		if ic := d.compiled(); len(ic) > 0 {
-			side := squareSidePx(sp, scale)
-			sw := float64(d.Stroke)
-			if sw == 0 {
-				sw = lucideStroke(sp.Weight)
-			}
-			pix := a.lr.draw(a.scratch, ic, side, sw, sp.Fill)
-			a.scratch = pix[:0]
-			if a.putImage(e, SourceDrawing, pix, side, side) {
-				return
-			}
-			a.overflow(d.Name, side, side)
-		}
 	}
 	if sp.Lucide != "" {
 		if ic, ok := lucideIcon(sp.Lucide); ok {
@@ -670,7 +651,7 @@ func (a *Atlas) Prepare(c *ui.Context, id ID, color uint32) (ui.Flags, []byte) {
 		a.reap()
 	}
 	switch e.src {
-	case SourceImage, SourceLucide, SourceBrand, SourceDrawing:
+	case SourceImage, SourceLucide, SourceBrand:
 		if a.tex == 0 {
 			return 0, nil
 		}

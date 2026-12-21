@@ -62,11 +62,6 @@ const (
 // fill="currentColor", a few dots).
 const FlagFill = 1
 
-// FlagNoStroke marks an element that is not stroked: with FlagFill, a shape
-// drawn by its fill alone. Lucide has none; an app's drawing may (package
-// icon's Shape).
-const FlagNoStroke = 2
-
 // Grid is the side of Lucide's drawing grid, in units; a point is in 1/64 of
 // a unit.
 const Grid = 24
@@ -224,8 +219,7 @@ func opPoints(op byte) int {
 	return -1
 }
 
-// Encoder builds icons.bin (tools/lucide), and an app's own drawings (Path
-// and Take; package icon's Draw).
+// Encoder builds icons.bin (tools/lucide).
 type Encoder struct {
 	names  map[string]int // name → index into icons
 	icons  [][]byte

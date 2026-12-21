@@ -1,42 +1,13 @@
-package lucide
+package main
 
 import (
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
+
+	"gonativeui/third_party/lucide"
 )
-
-// Path adds the SVG path data d (SVG 1.1 §8.3), drawn on the grid of Grid
-// units, to the icon being built as one element with flags.
-func (e *Encoder) Path(d string, flags byte) error {
-	segs, err := parsePath(d)
-	if err != nil {
-		return err
-	}
-	e.Begin(flags)
-	for _, sg := range segs {
-		var pts [6]int32
-		for i, v := range sg.pts {
-			q := math.Round(v * 64)
-			if q < -64*Grid || q > 2*64*Grid {
-				return fmt.Errorf("path %q: coordinate %g out of range", d, v)
-			}
-			pts[i] = int32(q)
-		}
-		e.Op(sg.op, pts[:len(sg.pts)]...)
-	}
-	e.End()
-	return nil
-}
-
-// Take returns the elements added since the last Icon or Take, as an icon
-// with no name.
-func (e *Encoder) Take() Icon {
-	ic := e.cur
-	e.cur = nil
-	return ic
-}
 
 // seg is one op of a compiled path, its points absolute in grid units.
 type seg struct {
@@ -69,13 +40,13 @@ func parsePath(d string) ([]seg, error) {
 		up := c &^ 0x20
 		n := map[byte]int{'M': 2, 'L': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4, 'Q': 4, 'T': 2, 'A': 7, 'Z': 0}[up]
 		if up == 'Z' {
-			out = append(out, seg{op: OpClose})
+			out = append(out, seg{op: lucide.OpClose})
 			cx, cy = sx, sy
 			prev = 'Z'
 			continue
 		}
 		if prev == 'Z' && up != 'M' { // a subpath after a close starts where it closed
-			out = append(out, seg{OpMove, []float64{sx, sy}})
+			out = append(out, seg{lucide.OpMove, []float64{sx, sy}})
 		}
 		first := true
 		for {
@@ -99,28 +70,28 @@ func parsePath(d string) ([]seg, error) {
 				if first {
 					cx, cy = args[0]+ox, args[1]+oy
 					sx, sy = cx, cy
-					out = append(out, seg{OpMove, []float64{cx, cy}})
+					out = append(out, seg{lucide.OpMove, []float64{cx, cy}})
 				} else { // further pairs are lines
 					cx, cy = args[0]+ox, args[1]+oy
-					out = append(out, seg{OpLine, []float64{cx, cy}})
+					out = append(out, seg{lucide.OpLine, []float64{cx, cy}})
 				}
 			case 'L':
 				cx, cy = args[0]+ox, args[1]+oy
-				out = append(out, seg{OpLine, []float64{cx, cy}})
+				out = append(out, seg{lucide.OpLine, []float64{cx, cy}})
 			case 'H':
 				if rel {
 					cx += args[0]
 				} else {
 					cx = args[0]
 				}
-				out = append(out, seg{OpLine, []float64{cx, cy}})
+				out = append(out, seg{lucide.OpLine, []float64{cx, cy}})
 			case 'V':
 				if rel {
 					cy += args[0]
 				} else {
 					cy = args[0]
 				}
-				out = append(out, seg{OpLine, []float64{cx, cy}})
+				out = append(out, seg{lucide.OpLine, []float64{cx, cy}})
 			case 'C', 'S':
 				var x1, y1 float64
 				k := 0
@@ -134,7 +105,7 @@ func parsePath(d string) ([]seg, error) {
 				}
 				x2, y2 := args[k]+ox, args[k+1]+oy
 				x, y := args[k+2]+ox, args[k+3]+oy
-				out = append(out, seg{OpCubic, []float64{x1, y1, x2, y2, x, y}})
+				out = append(out, seg{lucide.OpCubic, []float64{x1, y1, x2, y2, x, y}})
 				lc = [2]float64{x2, y2}
 				cx, cy = x, y
 			case 'Q', 'T':
@@ -149,7 +120,7 @@ func parsePath(d string) ([]seg, error) {
 					x1, y1 = cx, cy
 				}
 				x, y := args[k]+ox, args[k+1]+oy
-				out = append(out, seg{OpQuad, []float64{x1, y1, x, y}})
+				out = append(out, seg{lucide.OpQuad, []float64{x1, y1, x, y}})
 				lq = [2]float64{x1, y1}
 				cx, cy = x, y
 			case 'A':
@@ -243,7 +214,7 @@ func arc(x1, y1, rx, ry, phiDeg float64, large, sweep bool, x2, y2 float64) []se
 	}
 	rx, ry = math.Abs(rx), math.Abs(ry)
 	if rx == 0 || ry == 0 {
-		return []seg{{OpLine, []float64{x2, y2}}}
+		return []seg{{lucide.OpLine, []float64{x2, y2}}}
 	}
 	phi := phiDeg * math.Pi / 180
 	cos, sin := math.Cos(phi), math.Sin(phi)
@@ -304,7 +275,7 @@ func arc(x1, y1, rx, ry, phiDeg float64, large, sweep bool, x2, y2 float64) []se
 		}
 		dax, day := der(ta)
 		dbx, dby := der(tb)
-		out = append(out, seg{OpCubic, []float64{ax + k*dax, ay + k*day, bx - k*dbx, by - k*dby, bx, by}})
+		out = append(out, seg{lucide.OpCubic, []float64{ax + k*dax, ay + k*day, bx - k*dbx, by - k*dby, bx, by}})
 		t = tb
 	}
 	return out
