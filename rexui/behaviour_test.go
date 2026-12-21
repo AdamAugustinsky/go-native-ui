@@ -397,3 +397,26 @@ func TestCheckboxWrapsItsLabel(t *testing.T) {
 		t.Errorf("a frame with a wrapped checkbox allocates %v times", n)
 	}
 }
+
+// A row of choices (CheckboxOpts.Row, Detail, Radio) is one control: a click
+// on its detail, or on the room round it, chooses it, and it is a radio button
+// to the accessibility tree.
+func TestCheckboxRowIsOneControl(t *testing.T) {
+	var on bool
+	g := newRig(t, theme.Light, nil, func(g *rig) {
+		g.k.NextWidth(ui.Px(400))
+		g.k.Column("col")
+		g.k.NextWidth(ui.Pct(1))
+		rexui.Checkbox(g.k, "First", &on, rexui.CheckboxOpts{Row: true, Radio: true, Detail: "What the first one does"})
+		g.k.EndColumn()
+	})
+	g.settle()
+	b := g.node(ui.RoleRadio, "First").Bounds
+	if w := b[2] - b[0]; w < 399 {
+		t.Fatalf("the row is %v wide, want its parent's 400", w)
+	}
+	g.click(b[0]+60, b[3]-10) // the detail's line
+	if !on {
+		t.Error("a click on the detail did not choose the row")
+	}
+}

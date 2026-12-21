@@ -475,6 +475,11 @@ func (c *Context) NextAnchor(a Anchor, insetX, insetY float32) {
 // round button, a spinner over an image, a play glyph over a video.
 func (c *Context) NextCenter() { c.NextAnchor(AnchorCenter, 0, 0) }
 
+// NextLineHeight gives every line of the next box's wrapped text (WrapText)
+// that height in pixels, the glyphs centred in it, as CSS's line-height;
+// 0, or a height under the font's own, is the font's own.
+func (c *Context) NextLineHeight(h float32) { c.nextLineH = h }
+
 // NextMinSize keeps the next box at least w by h pixels (0 on an axis: no
 // minimum): when its parent is too small it shrinks no further, as CSS's
 // min-width and min-height; it then overflows, and the layout audit says so.

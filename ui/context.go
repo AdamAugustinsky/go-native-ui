@@ -104,6 +104,7 @@ type boxAttrs struct {
 	lo, hi    [2]float32 // NextMinSize, NextMaxSize (0: none)
 	self      Cross      // NextAlignSelf: 1 + the Cross, 0 the parent's
 	giveFirst bool       // NextShrinkFirst: gives way before its siblings
+	lineH     float32    // NextLineHeight: a WrapText box's line height (0: its font's)
 	nudge     [2]float32 // NextOffset: moved from its laid-out place
 
 	txt    core.Span // display text in the current frame's arena
@@ -248,6 +249,7 @@ type Context struct {
 	nextInset  [2]float32
 	nextNudge  [2]float32
 	nextLo     [2]float32
+	nextLineH  float32
 	nextHi     [2]float32
 	nextSelf   Cross // 1 + the Cross; 0 none
 	nextFirst  bool  // NextShrinkFirst
@@ -888,7 +890,7 @@ func (c *Context) resetStyles() {
 	c.nextStyles = 0
 	c.hasNextPos = false
 	c.nextAnchor, c.nextInset, c.nextNudge = AnchorNone, [2]float32{}, [2]float32{}
-	c.nextLo, c.nextHi, c.nextSelf, c.nextFirst = [2]float32{}, [2]float32{}, 0, false
+	c.nextLo, c.nextHi, c.nextSelf, c.nextFirst, c.nextLineH = [2]float32{}, [2]float32{}, 0, false, 0
 	c.nextFlags = 0
 	c.nextAudit = 0
 	c.nextCover = false
@@ -1079,8 +1081,8 @@ func (c *Context) newBox(flags Flags, key Key) ID {
 		b.fixed = c.nextInset
 	}
 	c.nextAnchor, c.nextNudge = AnchorNone, [2]float32{}
-	b.lo, b.hi, b.self, b.giveFirst = c.nextLo, c.nextHi, c.nextSelf, c.nextFirst
-	c.nextLo, c.nextHi, c.nextSelf, c.nextFirst = [2]float32{}, [2]float32{}, 0, false
+	b.lo, b.hi, b.self, b.giveFirst, b.lineH = c.nextLo, c.nextHi, c.nextSelf, c.nextFirst, c.nextLineH
+	c.nextLo, c.nextHi, c.nextSelf, c.nextFirst, c.nextLineH = [2]float32{}, [2]float32{}, 0, false, 0
 	c.recordSemantics(id)
 	return id
 }

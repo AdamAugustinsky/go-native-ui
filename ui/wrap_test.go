@@ -364,3 +364,26 @@ func TestRichViewAndFocusTargetsAreLazy(t *testing.T) {
 		}
 	}
 }
+
+// NextLineHeight spaces a wrapped box's lines: two lines of 30 are 60 tall,
+// and a height under the font's own (14) changes nothing.
+func TestWrapLineHeight(t *testing.T) {
+	h := newWrapHarness(t, 400, 300)
+	height := func(lh float32) (hgt float32) {
+		for range 2 {
+			h.frame(func(c *Context) {
+				c.NextWidth(Px(200))
+				c.NextHeight(TextSize(0))
+				c.NextLineHeight(lh)
+				r := c.Rect(c.Box(DrawText|WrapText, "one\ntwo"))
+				hgt = r[3] - r[1]
+			})
+		}
+		return hgt
+	}
+	for _, tc := range [][2]float32{{0, 28}, {30, 60}, {1, 28}} {
+		if got := height(tc[0]); got != tc[1] {
+			t.Errorf("line height %v: two lines are %v tall, want %v", tc[0], got, tc[1])
+		}
+	}
+}

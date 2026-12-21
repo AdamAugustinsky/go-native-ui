@@ -15,11 +15,8 @@ type RadioOpts struct {
 }
 
 // RadioRecipe is the look of radio buttons. The circle takes
-// CheckboxLook's box size and fills.
+// CheckboxLook's box size, fills and dot.
 type RadioRecipe struct {
-	// Dot is the diameter of the chosen button's dot per size, in points (5
-	// measured at regular size, in a 16 pt circle).
-	Dot [theme.NumSizes]float32
 	// RowGap is the space between the buttons of a vertical group, and
 	// ColumnGap between those of a horizontal one, in points (AppKit stacks
 	// 16 pt radio buttons 20 pt apart).
@@ -27,10 +24,7 @@ type RadioRecipe struct {
 }
 
 // RadioLook is the radio buttons' recipe.
-var RadioLook = RadioRecipe{
-	Dot:    [theme.NumSizes]float32{theme.SizeRegular: 5, theme.SizeMini: 4, theme.SizeSmall: 4.5, theme.SizeLarge: 6, theme.SizeXLarge: 6},
-	RowGap: 4, ColumnGap: 20,
-}
+var RadioLook = RadioRecipe{RowGap: 4, ColumnGap: 20}
 
 // RadioGroup builds a group of radio buttons, one per option, that edits
 // *sel (the chosen option, -1 for none). The chosen button's dot fades in
@@ -48,7 +42,7 @@ func RadioGroup(k *base.Kit, label string, sel *int, options []string, o RadioOp
 	n := len(options)
 	ch := k.ChoiceState(label, sel, n)
 	box := theme.Snap(s.Check)
-	dot := pt(k.Scale(), rc.Dot[size])
+	dot := pt(k.Scale(), cb.Dot[size])
 
 	axis, gap := ui.AxisY, k.Pt(rc.RowGap)
 	if o.Horizontal {

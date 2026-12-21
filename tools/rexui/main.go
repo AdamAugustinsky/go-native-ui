@@ -35,7 +35,7 @@ var components = map[string][]string{
 	"radio":       {"radio.go", "checkbox.go"},
 	"switch":      {"switch.go"},
 	"slider":      {"slider.go"},
-	"segmented":   {"segmented.go"},
+	"segmented":   {"segmented.go", "overlay.go"},
 	"textfield":   {"textfield.go", "searchfield.go"},
 	"searchfield": {"searchfield.go", "textfield.go"},
 	"select":      {"select.go", "button.go"},

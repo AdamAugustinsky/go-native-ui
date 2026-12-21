@@ -19,6 +19,18 @@ type CheckboxOpts struct {
 	// box shows the hover and the press while the pointer is over the
 	// label.
 	Wrap bool
+	// Detail is a second paragraph under the label, in the callout size and
+	// the second grey, part of the same control (a click on it toggles). It
+	// makes the checkbox a Wrap one.
+	Detail string
+	// Row makes the control a row of a list of choices: it wraps, has room
+	// round it (CheckboxLook.RowPadX and RowPadY) and lays the rows' hover
+	// and press under the whole of it rather than the box alone.
+	Row bool
+	// Radio draws the box as a radio button's circle and dot, with a radio
+	// button's role: one choice of a list whose rows hold more than a label
+	// (RadioGroup's are labels alone). The app keeps the others off.
+	Radio bool
 }
 
 // CheckboxRecipe is the look of checkboxes (and of radio buttons' circles).
@@ -51,6 +63,15 @@ type CheckboxRecipe struct {
 	// DashW and DashH are the mixed state's dash at the regular size, in
 	// points (7 × 1.75 measured); other sizes scale it with the box.
 	DashW, DashH float32
+	// Dot is the diameter of a chosen radio button's dot per size, in points
+	// (5 measured at regular size, in a 16 pt circle).
+	Dot [theme.NumSizes]float32
+	// RowPadX, RowPadY and RowRadius are a row's (CheckboxOpts.Row) padding
+	// and corners, in points; RowHover and RowPressed fill it.
+	RowPadX, RowPadY, RowRadius float32
+	RowHover, RowPressed        Tint
+	// Detail colours the paragraph under the label.
+	Detail Tint
 }
 
 // CheckboxLook is the checkboxes' recipe.
@@ -62,6 +83,9 @@ var CheckboxLook = CheckboxRecipe{
 	OnInactive: OfAlpha(theme.Label, 0.141, 0.142), MarkInactive: Of(theme.Label),
 	Label: Of(theme.ControlText), LabelDisabled: Of(theme.TextDisabled),
 	DashW: 7, DashH: 1.75,
+	Dot:     [theme.NumSizes]float32{theme.SizeRegular: 5, theme.SizeMini: 4, theme.SizeSmall: 4.5, theme.SizeLarge: 6, theme.SizeXLarge: 6},
+	RowPadX: theme.Space2, RowPadY: 6, RowRadius: 8,
+	RowHover: Of(theme.RowHover), RowPressed: Of(theme.RowPressed), Detail: Of(theme.Label2),
 }
 
 // rim is the rim of a box that is on or off and disabled or not: none on,
@@ -103,6 +127,11 @@ func CheckboxTri(k *base.Kit, label string, st *base.CheckState, o CheckboxOpts)
 	on := t.State != base.Unchecked
 	box := theme.Snap(s.Check)
 	radius := s.CheckRadius
+	role := ui.RoleCheckbox
+	if o.Radio {
+		radius, role = box/2, ui.RoleRadio
+	}
+	wrap := o.Wrap || o.Row || o.Detail != ""
 
 	fill, mark, lc := rc.Off.RGBA(r), rc.Mark.RGBA(r), rc.Label.RGBA(r)
 	switch {
@@ -123,11 +152,24 @@ func CheckboxTri(k *base.Kit, label string, st *base.CheckState, o CheckboxOpts)
 
 	c.NextAxis(ui.AxisX)
 	c.NextGap(s.CheckGap)
-	if o.Wrap {
-		k.BeginToggle(&t, ui.RoleCheckbox, ui.Pct(1), ui.Children(1), 0)
-	} else {
+	switch {
+	case wrap:
+		rflags := ui.Flags(0)
+		if o.Row {
+			px, py := k.Pt(rc.RowPadX), k.Pt(rc.RowPadY)
+			c.NextPadding(px, py, px, py)
+			if !t.Disabled {
+				if rf := stateFill(0, rc.RowHover.RGBA(r), rc.RowPressed.RGBA(r), t.Visual); rf&0xFF != 0 {
+					c.NextBG(rf)
+					c.NextRadius(k.Pt(rc.RowRadius))
+					rflags = ui.DrawBackground
+				}
+			}
+		}
+		k.BeginToggle(&t, role, ui.Pct(1), ui.Children(1), rflags)
+	default:
 		c.NextCross(ui.CrossCenter)
-		k.BeginToggle(&t, ui.RoleCheckbox, ui.Children(1), ui.Px(box), 0)
+		k.BeginToggle(&t, role, ui.Children(1), ui.Px(box), 0)
 	}
 	c.NextSize(ui.Px(box), ui.Px(box))
 	c.NextBG(fill)
@@ -139,13 +181,19 @@ func CheckboxTri(k *base.Kit, label string, st *base.CheckState, o CheckboxOpts)
 	}
 	bx := c.BoxKeyed(bflags, bkey, nil)
 	c.Push(bx)
-	switch t.State {
-	case base.Checked:
+	switch {
+	case o.Radio && on:
+		dot := pt(k.Scale(), rc.Dot[size])
+		theme.At(c, theme.Snap((box-dot)/2), theme.Snap((box-dot)/2), dot, dot)
+		c.NextBG(mark)
+		c.NextRadius(dot / 2)
+		c.BoxKeyed(ui.DrawBackground|base.Floating, ui.KeyN(t.Key, 2), nil)
+	case t.State == base.Checked:
 		if f, disp := k.Icons().Prepare(c, icon.CheckMark, mark); f != 0 {
 			c.NextSize(ui.Px(box), ui.Px(box)) // DrawImage centres the check in the box
 			c.BoxKeyed(f, ui.KeyN(t.Key, 2), disp)
 		}
-	case base.Mixed:
+	case t.State == base.Mixed:
 		f := box / theme.Snap(r.Sizes[theme.SizeRegular].Check)
 		dw, dh := theme.Snap(k.Pt(rc.DashW)*f), theme.Snap(k.Pt(rc.DashH)*f)
 		theme.At(c, theme.Snap((box-dw)/2), theme.Snap((box-dh)/2), dw, dh)
@@ -155,7 +203,27 @@ func CheckboxTri(k *base.Kit, label string, st *base.CheckState, o CheckboxOpts)
 	}
 	c.Pop()
 	switch {
-	case o.Wrap && t.Name != "":
+	case o.Detail != "":
+		// the label and the detail, a column beside the box
+		c.NextSize(ui.Pct(1), ui.Children(1))
+		c.NextPadding(0, max(0, theme.Snap((box-s.Font.Line)/2)), 0, 0)
+		c.NextAxis(ui.AxisY)
+		c.NextGap(k.Pt(theme.GridMicro))
+		c.Push(c.BoxKeyed(0, ui.KeyN(t.Key, 9025), nil))
+		c.NextSize(ui.Pct(1), ui.TextSize(0))
+		c.NextFont(s.Font.Font)
+		c.NextTextColor(lc)
+		c.BoxKeyed(ui.DrawText|ui.WrapText, ui.KeyN(t.Key, 9024), base.StrBytes(t.Name))
+		dc := rc.Detail.RGBA(r)
+		if t.Disabled {
+			dc = lc
+		}
+		c.NextSize(ui.Pct(1), ui.TextSize(0))
+		c.NextFont(r.Styles[theme.StyleCallout].Font)
+		c.NextTextColor(dc)
+		c.BoxKeyed(ui.DrawText|ui.WrapText, ui.KeyN(t.Key, 9026), base.StrBytes(o.Detail))
+		c.Pop()
+	case wrap && t.Name != "":
 		// the label takes the room the box leaves; its first line is
 		// centred on the box
 		c.NextSize(ui.Pct(1), ui.TextSize(0))
