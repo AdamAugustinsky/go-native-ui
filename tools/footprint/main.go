@@ -32,8 +32,9 @@
 //
 // Every run ends -idle after the session (default 35s, because macOS charges
 // a process for drawables it has given back until about 30 s after launch).
-// -copies runs that many copies at the same time and prints medians: memory,
-// unlike time, does not suffer from company.
+// -copies prints the medians of that many copies: at the same time without a
+// session (memory, unlike time, does not suffer from company), one after
+// another with one, because windows that cover each other draw no frames.
 package main
 
 import (
@@ -68,7 +69,7 @@ type options struct {
 func main() {
 	dir := flag.String("C", "", "the module to build the package in (default: here)")
 	session := flag.String("session", "", `a built-in session, a file, or "none" (default: the built-in one named after the app, if there is one)`)
-	copies := flag.Int("copies", 1, "how many copies of the app run side by side; the table has their medians")
+	copies := flag.Int("copies", 1, "how many copies of the app to measure; the table has their medians")
 	tags := flag.String("tags", "", "build tags")
 	jsonOut := flag.String("json", "", "also write the runs as JSON to this file")
 	scratch := flag.String("scratch", "", "where the binary and the sockets go (default: a new temporary directory, removed at the end)")
@@ -138,10 +139,13 @@ func run(o options, dir, session, tags, jsonOut, scratch string, copies int, tar
 	errs := make([]error, copies)
 	var wg sync.WaitGroup
 	for i := range runs {
-		wg.Go(func() {
-			time.Sleep(time.Duration(i) * 300 * time.Millisecond) // so that the launches do not compete
-			runs[i], errs[i] = measure(o, bin, args, filepath.Join(scratch, fmt.Sprintf("s%d", i)))
-		})
+		one := func() { runs[i], errs[i] = measure(o, bin, args, filepath.Join(scratch, fmt.Sprintf("s%d", i))) }
+		if o.bridge {
+			one()
+			continue
+		}
+		wg.Go(one)
+		time.Sleep(300 * time.Millisecond) // so that the launches do not compete
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
