@@ -146,6 +146,7 @@ type App struct {
 	cfg    Config
 	b      Builder
 	script Scripter // set by RunBench and RenderOffscreen only
+	clip   []byte   // what was copied, in an Offscreen
 
 	tr   translator
 	p    pacer
@@ -467,8 +468,11 @@ func (a *App) initUI() error {
 	a.UI = ui.New(a.Text)
 	uiDefaults(a.UI)
 	a.UI.ClipboardSet = platform.SetClipboardText
-	if a.sim != nil {
+	switch {
+	case a.sim != nil:
 		a.UI.ClipboardSet = a.sim.s.setClipboard
+	case a.Win == nil: // a render in memory, often a test, leaves the user's clipboard alone
+		a.UI.ClipboardSet = func(b []byte) { a.clip = append(a.clip[:0], b...) }
 	}
 	if a.appObject != nil && a.atlas != nil {
 		a.UI.ShareAtlas(a.atlas) // the app's glyph pages, uploaded once for every window (D30)
