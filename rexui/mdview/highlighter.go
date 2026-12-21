@@ -3,6 +3,7 @@ package mdview
 import (
 	"bytes"
 	"hash/maphash"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -17,6 +18,7 @@ const (
 	maxTokenBytes    = 16 << 20
 	maxQueuedBytes   = 16 << 20
 	maxHighlightJobs = 64
+	maxScratchTokens = 16 << 10 // 192 KiB kept by a worker
 )
 
 // Workers own only jobs and a small mailbox, never the view containing the
@@ -165,6 +167,7 @@ func (p *highlightPool) worker() {
 			return
 		}
 	}
+	var scratch []highlight.Token // grown once, not per block
 	for {
 		p.mu.Lock()
 		var j *hlJob
@@ -194,7 +197,11 @@ func (p *highlightPool) worker() {
 		p.mu.Unlock()
 		var toks []highlight.Token
 		if !j.cancelled.Load() {
-			toks = highlight.Tokens(j.lang, j.src, nil)
+			scratch = highlight.Tokens(j.lang, j.src, scratch[:0])
+			toks = slices.Clone(scratch)
+			if cap(scratch) > maxScratchTokens {
+				scratch = nil
+			}
 		}
 		p.complete(j, toks)
 	}

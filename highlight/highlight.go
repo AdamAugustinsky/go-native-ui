@@ -1,9 +1,11 @@
 // Package highlight splits source code into tokens with roles (keyword,
 // string, comment …) for code blocks in chat and the Files and Changes
-// panes (the phase 8 plan's C3 and D75). The lexers are chroma v2's
-// (github.com/alecthomas/chroma/v2, MIT): a curated set for the languages
-// below, registered on their own so the binary does not carry chroma's
-// other 260 lexers (see Lexers and the gnui_chroma_full build tag).
+// panes (the phase 8 plan's C3 and D75). The rules are chroma v2's
+// (github.com/alecthomas/chroma/v2, MIT) for the languages below; the engine
+// is this package's own: one automaton per lexer state, made as text needs
+// it, in place of a regular expression tried per rule (automaton.go). Its
+// tokens are chroma's, which the tests compare it with. The gnui_chroma_full
+// build tag uses chroma's engine and all its lexers instead (see Lexers).
 //
 //	lang := highlight.LangOf("ts") // a fence's info string or a file name
 //	toks = highlight.Tokens(lang, src, toks[:0])
@@ -11,14 +13,13 @@
 //		// src[t.Off : t.Off+t.Len] in the colour of t.Role (rexui/mdview.CodeBlock maps roles to Rex code colours)
 //	}
 //
-// Tokens works on a whole block or file: chroma's lexers keep a stack of
-// states across lines (a block comment, a heredoc, a template string), so a
-// line cannot be lexed on its own. It allocates (chroma's regexp engine works
-// on runes and makes a string per token), so run it on a worker, never in a
-// frame: rexui/mdview.MarkdownView does that and hands tokens to the frame.
-// Each rule is anchored and chroma bounds every match to 250 ms, so a
-// pathological input (an unterminated string, a 1 MB line) stays about linear
-// in its length.
+// Tokens works on a whole block or file: the lexers keep a stack of states
+// across lines (a block comment, a heredoc, a template string), so a line
+// cannot be lexed on its own. It lexes 30 to 180 MB/s on an M4 (chroma's
+// engine: 1 to 20) and allocates only while a language's tables fill (up to
+// a few hundred KB each) and for dst; still, a file can be long, so run it on
+// a worker, not in a frame: rexui/mdview.MarkdownView does that and hands
+// tokens to the frame.
 //
 // Languages: Go, TypeScript, JavaScript, Python, Rust, Swift, C#, shell,
 // JSON, YAML, TOML, SQL, HTML, CSS, diff and Markdown. Unknown languages are
@@ -32,8 +33,6 @@ import (
 	"bytes"
 	"path"
 	"strings"
-
-	"github.com/alecthomas/chroma/v2"
 )
 
 // Lang is a language.
@@ -64,9 +63,6 @@ const (
 )
 
 var langNames = [NumLangs]string{"plain", "go", "typescript", "javascript", "python", "rust", "swift", "csharp", "shell", "json", "yaml", "toml", "sql", "html", "css", "diff", "markdown"}
-
-// chromaNames are the chroma lexer names of the languages.
-var chromaNames = [NumLangs]string{"", "go", "typescript", "javascript", "python", "rust", "swift", "c#", "bash", "json", "yaml", "toml", "sql", "html", "css", "diff", "markdown"}
 
 // String is the language's name ("typescript").
 func (l Lang) String() string {
@@ -178,77 +174,27 @@ type Token struct {
 }
 
 // MaxSource is the largest source Tokens lexes; a longer one is Plain. It
-// bounds a worker's time and memory (chroma holds the source as runes, 4
-// bytes each, and a token per lexeme).
+// bounds a worker's time and memory (12 bytes per token).
 const MaxSource = 8 << 20
 
 // Supported reports whether lang has a lexer (every language but Plain).
-func Supported(lang Lang) bool { return lang != Plain && lang < NumLangs && lexerOf(lang) != nil }
+func Supported(lang Lang) bool { return lang != Plain && lang < NumLangs && hasLexer(lang) }
 
 // Tokens appends the tokens of src in language lang to dst and returns
 // dst. The tokens are in order and cover src except its line breaks ('\n'),
 // which no token contains; runs of one role are merged. Plain, an unknown
 // language and a source over MaxSource give one Text token per non-empty
-// line. It allocates: call it on a worker.
+// line. One call lexes at a time (they share the tables): call it on a worker.
 func Tokens(lang Lang, src []byte, dst []Token) []Token {
 	if len(src) == 0 {
 		return dst
 	}
-	var lx chroma.Lexer
 	if lang != Plain && lang < NumLangs && len(src) <= MaxSource {
-		lx = lexerOf(lang)
-	}
-	if lx == nil {
-		return plain(src, dst)
-	}
-	it, err := lx.Tokenise(nil, string(src))
-	if err != nil {
-		return plain(src, dst)
-	}
-	start, off := len(dst), 0
-	for t := it(); t != chroma.EOF; t = it() {
-		v := t.Value
-		if off+len(v) > len(src) { // the newline a lexer adds at the end
-			v = v[:len(src)-off]
-		}
-		if string(src[off:off+len(v)]) != v { // never seen: a lexer that rewrites text
-			return plain(src, dst[:start])
-		}
-		dst = appendRun(dst, start, uint32(off), v, roleOf(t.Type))
-		off += len(v)
-		if off == len(src) {
-			break
+		if toks, ok := lexTokens(lang, src, dst); ok {
+			return toks
 		}
 	}
-	if off < len(src) { // the lexer stopped early: the rest is text
-		dst = appendRun(dst, start, uint32(off), string(src[off:]), Text)
-	}
-	return dst
-}
-
-// appendRun appends the token(s) of text v at off with role r, split at line
-// breaks and merged with the token before it (from start on) when that one
-// ends where it begins with the same role.
-func appendRun(dst []Token, start int, off uint32, v string, r Role) []Token {
-	for len(v) > 0 {
-		n := strings.IndexByte(v, '\n')
-		if n < 0 {
-			n = len(v)
-		}
-		if n > 0 {
-			if l := len(dst); l > start && dst[l-1].Role == r && dst[l-1].Off+dst[l-1].Len == off {
-				dst[l-1].Len += uint32(n)
-			} else {
-				dst = append(dst, Token{Off: off, Len: uint32(n), Role: r})
-			}
-		}
-		if n == len(v) {
-			break
-		}
-		off += uint32(n + 1)
-		v = v[n+1:]
-	}
-	return dst
+	return plain(src, dst)
 }
 
 // plain appends one Text token per non-empty line of src.
@@ -264,47 +210,4 @@ func plain(src []byte, dst []Token) []Token {
 		off += n + 1
 	}
 	return dst
-}
-
-// roleOf maps a chroma token type to a role.
-func roleOf(t chroma.TokenType) Role {
-	switch t {
-	case chroma.KeywordType, chroma.NameClass, chroma.NameException:
-		return Type
-	case chroma.KeywordConstant, chroma.NameConstant, chroma.NameEntity, chroma.LiteralStringBoolean:
-		return Constant
-	case chroma.NameBuiltin, chroma.NameBuiltinPseudo:
-		return Builtin
-	case chroma.NameFunction, chroma.NameFunctionMagic:
-		return Function
-	case chroma.NameTag:
-		return Tag
-	case chroma.NameAttribute:
-		return Attribute
-	case chroma.NameProperty:
-		return Property
-	case chroma.NameDecorator, chroma.GenericHeading, chroma.GenericSubheading, chroma.GenericPrompt:
-		return Meta
-	case chroma.GenericInserted:
-		return Inserted
-	case chroma.GenericDeleted, chroma.GenericError, chroma.GenericTraceback:
-		return Deleted
-	case chroma.OperatorWord:
-		return Keyword
-	}
-	switch {
-	case t.InCategory(chroma.Keyword):
-		return Keyword
-	case t.InSubCategory(chroma.LiteralString):
-		return String
-	case t.InSubCategory(chroma.LiteralNumber), t == chroma.LiteralDate:
-		return Number
-	case t.InCategory(chroma.Operator):
-		return Operator
-	case t.InCategory(chroma.Punctuation):
-		return Punctuation
-	case t.InCategory(chroma.Comment):
-		return Comment
-	}
-	return Text
 }
