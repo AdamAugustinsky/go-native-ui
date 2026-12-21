@@ -37,6 +37,11 @@ const (
 // ButtonOpts are a button's options, passed by value. The zero value is a
 // regular-size default button.
 type ButtonOpts struct {
+	// Wrap lets a ButtonIcon in a bounded row grow taller for a multiline
+	// label. Its accessible name and keyboard behavior stay the same.
+	Wrap bool
+	// IconColor overrides the label color for an enabled button's icon.
+	IconColor Tint
 	// Variant is the look.
 	Variant ButtonVariant
 	// Size is the control size (theme.SizeRegular: 24 pt, 13 pt type; large
@@ -224,7 +229,7 @@ func button(k *base.Kit, label string, ic icon.ID, withIcon bool, o ButtonOpts) 
 	}
 	c.NextBG(fill)
 	c.NextRadius(radius)
-	w := ui.TextSize(2 * s.PadX)
+	w, height := ui.TextSize(2*s.PadX), ui.Px(h)
 	var disp []byte
 	if withIcon {
 		c.NextAxis(ui.AxisX)
@@ -232,6 +237,11 @@ func button(k *base.Kit, label string, ic icon.ID, withIcon bool, o ButtonOpts) 
 		c.NextGap(r.Space.S4)
 		c.NextPadding(s.PadX, 0, s.PadX, 0)
 		w = ui.Children(1)
+		if o.Wrap {
+			w, height = ui.Grow(1), ui.Children(1)
+			c.NextGap(k.Pt(theme.Space2 + theme.GridMicro))
+			c.NextPadding(s.PadX, k.Pt(theme.Space2), s.PadX, k.Pt(theme.Space2))
+		}
 	} else {
 		c.NextFont(s.Font.Font)
 		c.NextTextColor(fg)
@@ -239,12 +249,23 @@ func button(k *base.Kit, label string, ic icon.ID, withIcon bool, o ButtonOpts) 
 		flags |= ui.DrawText
 		disp = base.StrBytes(p.Name)
 	}
-	k.BeginPress(&p, ui.RoleButton, w, ui.Px(h), flags, disp)
+	k.BeginPress(&p, ui.RoleButton, w, height, flags, disp)
 	if withIcon { // the glyph is part of the button, not an image of its own
-		if f, disp := k.Icons().Prepare(c, ic, fg); f != 0 {
+		ink := fg
+		if o.IconColor != (Tint{}) && !p.Disabled {
+			ink = o.IconColor.RGBA(r)
+		}
+		if f, disp := k.Icons().Prepare(c, ic, ink); f != 0 {
 			c.BoxKeyed(f, ui.KeyN(p.Key, 3), disp)
 		}
-		k.Text(1, p.Name, s.Font.Font, fg, ui.AlignLeft, h)
+		if o.Wrap {
+			c.NextSize(ui.Grow(1), ui.TextSize(0))
+			c.NextFont(s.Font.Font)
+			c.NextTextColor(fg)
+			c.BoxKeyed(ui.DrawText|ui.WrapText, ui.KeyN(p.Key, 1), base.StrBytes(p.Name))
+		} else {
+			k.Text(1, p.Name, s.Font.Font, fg, ui.AlignLeft, h)
+		}
 	}
 	if hl := rc.Highlight.RGBA(r); hl&0xFF != 0 && !p.Inactive && !p.Disabled {
 		sides := ui.SideBottom

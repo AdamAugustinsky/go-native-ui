@@ -41,8 +41,8 @@
 //     (NavigationBlocked); a page's request for a new window loads in place
 //     or is refused (Options.NewWindows).
 //   - Permissions (camera, microphone, location, notifications, clipboard
-//     reading) are denied unless Options.Allow names them; a denial is a
-//     PermissionDenied event.
+//     reading) are denied unless Options.Allow names them. DocumentURL
+//     restricts navigation and permissions for a trusted page.
 //   - Downloads go into Options.DownloadDir with the server's file name made
 //     unique, reported with progress; none when DownloadDir is "".
 //   - The session is non-persistent by default (no cookie or storage
@@ -62,7 +62,7 @@
 // never at startup; its processes (WebKit's WebContent, WebView2's browser
 // and renderers) are the system's, reported but not budgeted. An idle view
 // adds 0 presents to the app; a hidden view is suspended (WebView2's
-// TrySuspend).
+// TrySuspend), except when Options.KeepAlive is set.
 //
 // # What each OS does
 //
@@ -164,6 +164,11 @@ const (
 	PermNotifications
 	// PermClipboardRead is reading the clipboard from script.
 	PermClipboardRead
+	// PermDisplay enables the system share picker on macOS, only for a
+	// DocumentURL. The page can select the window picker before calling
+	// getDisplayMedia using webkit.messageHandlers.gnuiDisplaySource
+	// .postMessage("window"). "screen" selects the display picker.
+	PermDisplay
 )
 
 // DefaultSchemes are the schemes a view navigates to when Options.Schemes
@@ -180,8 +185,17 @@ type Options struct {
 	Schemes []string
 	// NewWindows is the new-window policy.
 	NewWindows NewWindowPolicy
-	// Allow are the permissions granted to every page (none by default).
+	// Allow are the permissions granted to the page (none by default).
 	Allow Permission
+	// DocumentURL limits the main frame to this HTTP(S) origin and path.
+	// The query and fragment can change. Permission requests are limited
+	// to the document's origin. Leave empty for a general-purpose browser.
+	DocumentURL string
+	// KeepAlive prevents WebView2 from suspending a call when hidden.
+	KeepAlive bool
+	// OnTop places the view above ordinary native hosts, for example in a
+	// picture-in-picture overlay.
+	OnTop bool
 	// DownloadDir is where downloads are written; "" refuses them.
 	DownloadDir string
 	// NoContextMenu turns off the engine's own context menu.
@@ -423,6 +437,9 @@ func New(w *platform.Window, o Options) (*View, error) {
 	if o.Schemes == nil {
 		o.Schemes = DefaultSchemes
 	}
+	if o.DocumentURL != "" && !o.documentAllowed(o.DocumentURL) {
+		return nil, ErrBadURL
+	}
 	v := &View{opt: o}
 	var err error
 	if v.be, v.host, v.id, err = osNew(w, &v.opt); err != nil {
@@ -445,8 +462,8 @@ func (v *View) Navigate(rawURL string) error {
 		return ErrClosed
 	}
 	u, err := url.Parse(rawURL)
-	if err != nil || !v.allowed(u.Scheme) {
-		return fmt.Errorf("%w: %q", ErrBadURL, rawURL)
+	if err != nil || !v.allowed(u.Scheme) || !v.opt.documentAllowed(rawURL) {
+		return ErrBadURL
 	}
 	return v.be.navigate(rawURL)
 }

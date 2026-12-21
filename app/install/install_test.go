@@ -14,6 +14,8 @@ func TestOptionsChecked(t *testing.T) {
 		{ID: "x"},
 		{ID: "x", Name: "X", Schemes: []string{"9bad"}},
 		{ID: "x", Name: "X", Schemes: []string{"a3kb:"}},
+		{ID: "x", Name: "X", Obsolete: []string{`..\x.dll`}},
+		{ID: "x", Name: "X", Obsolete: []string{".."}},
 	} {
 		if err := install.Install(o); !errors.Is(err, install.ErrOptions) {
 			t.Errorf("Install(%+v) = %v", o, err)

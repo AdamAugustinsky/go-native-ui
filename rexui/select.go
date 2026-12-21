@@ -35,6 +35,9 @@ type SelectOpts struct {
 	// value's colour.
 	Lead    icon.ID
 	HasLead bool
+	// IconOnly collapses a borderless toolbar pill to its leading symbol.
+	// Its value is still available to assistive technology and on hover.
+	IconOnly bool
 }
 
 // SelectRecipe is the look of pop-up buttons; their fills are ButtonDefault's.
@@ -172,6 +175,11 @@ func Select(k *base.Kit, label string, sel *int, options []string, o SelectOpts)
 				lw, lh := k.IconSize(o.Lead)
 				c.NextSize(ui.Px(lw), ui.Px(lh))
 				c.BoxKeyed(f, ui.KeyN(p.Key, 3), disp)
+				if o.IconOnly {
+					c.Pop()
+					Tooltip(k, id, shown)
+					return selectEnd(k, id, &p, sel, options, v, open, radius)
+				}
 			}
 		}
 		c.NextSize(ui.TextSize(0), ui.Px(h))

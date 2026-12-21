@@ -48,7 +48,6 @@ var (
 	xkLoaded   bool
 	dispatchCB uintptr
 
-	appID     = cstr("gonativeui")
 	nameShift = cstr("Shift")
 	nameCtrl  = cstr("Control")
 	nameAlt   = cstr("Mod1")
@@ -70,6 +69,7 @@ type wlOutput struct {
 }
 
 type wayland struct {
+	appID                 []byte // NUL-terminated desktop identifier, stable across the request
 	display, registry, fd uintptr
 	compositor, wmBase    uintptr
 	seat, decoMgr         uintptr
@@ -350,7 +350,12 @@ func (w *Window) openWayland(o Options) (err error) {
 	// xdg_toplevel.set_title (2), set_app_id (3)
 	y.args[0] = uint64(uintptr(unsafe.Pointer(&y.title[0])))
 	w.req(y.toplevel, 2, 0, y.toplevelV, 0)
-	y.args[0] = uint64(uintptr(unsafe.Pointer(&appID[0])))
+	id := o.AppID
+	if id == "" {
+		id = "gonativeui"
+	}
+	y.appID = titleC(y.appID, id)
+	y.args[0] = uint64(uintptr(unsafe.Pointer(&y.appID[0])))
 	w.req(y.toplevel, 3, 0, y.toplevelV, 0)
 	if o.MinWidth > 0 || o.MinHeight > 0 { // xdg_toplevel.set_min_size (8), surface-local units
 		y.args[0], y.args[1] = uint64(uint32(o.MinWidth)), uint64(uint32(o.MinHeight))

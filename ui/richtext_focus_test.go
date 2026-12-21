@@ -341,3 +341,49 @@ func TestRichLinkRingAndWarmAllocations(t *testing.T) {
 		}
 	}
 }
+
+func TestRichLinkSecondary(t *testing.T) {
+	r := linkHarness(t)
+	// A right-click on the link: its tag, at the pointer.
+	r.move(60, 7)
+	r.step()
+	r.in.Down[1], r.in.Pressed[1] = true, true
+	r.step()
+	r.in.Down[1], r.in.Released[1] = false, true
+	r.step()
+	if r.sig.Secondary != 42 || r.sig.SecondarySpan != 0 || r.sig.SecondaryAt != [2]float32{60, 7} || r.sig.Clicked != 0 {
+		t.Fatalf("right-click on the link: %+v", r.sig)
+	}
+	r.step()
+	if r.sig.Secondary != 0 {
+		t.Fatal("the right-click repeats")
+	}
+	// On plain text: none.
+	r.move(10, 7)
+	r.step()
+	r.in.Down[1], r.in.Pressed[1] = true, true
+	r.step()
+	r.in.Down[1], r.in.Released[1] = false, true
+	r.step()
+	if r.sig.Secondary != 0 || r.sig.SecondarySpan != -1 {
+		t.Fatalf("right-click off the link: %+v", r.sig)
+	}
+	// Shift+F10 on the focused link: under the link's start.
+	k := RichLinkKey(r.c.KeyOf(r.sig.ID), 0)
+	r.in.PushKey(KeyEvent{Code: KeyTab, Down: true})
+	r.step()
+	if r.c.FocusKey() != k {
+		t.Fatalf("Tab focus %x, want %x", r.c.FocusKey(), k)
+	}
+	r.in.PushKey(KeyEvent{Code: KeyF10, Mods: ModShift, Down: true})
+	r.step()
+	if r.sig.Secondary != 42 || r.sig.SecondaryAt != [2]float32{48, 14} {
+		t.Fatalf("Shift+F10: %+v", r.sig)
+	}
+	// An assistive technology's "show menu" on the link node.
+	r.in.PushAction(SemRequest{Key: k, Action: ActShowMenu})
+	r.step()
+	if r.sig.Secondary != 42 || r.sig.Clicked != 0 || r.sig.SecondaryAt != [2]float32{48, 14} {
+		t.Fatalf("show menu: %+v", r.sig)
+	}
+}

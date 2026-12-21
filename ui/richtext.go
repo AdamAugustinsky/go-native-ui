@@ -178,6 +178,15 @@ type RichSignal struct {
 	// assistive technology; ClickedSpan its index, -1 for none.
 	Clicked     uint32
 	ClickedSpan int
+	// Secondary is the Tag of the span that asked for its context menu this
+	// frame: right-clicked (released on the span over which it went down), or,
+	// while it has the keyboard focus, Shift+F10 or an assistive technology's
+	// "show menu"; SecondarySpan its index, -1 for none. SecondaryAt is where
+	// the menu opens, in window pixels: the pointer for a click, the span's
+	// bottom left for the keyboard.
+	Secondary     uint32
+	SecondarySpan int
+	SecondaryAt   [2]float32
 	// Jumbo reports that the body was drawn large (RichOpts.EmojiLarge).
 	Jumbo bool
 }
@@ -337,7 +346,7 @@ func (c *Context) RichText(key Key, body []byte, spans []Span, st *RichStyles, o
 		}
 	}
 
-	sig := RichSignal{ID: id, Box: c.Signal(id), HoveredSpan: -1, ClickedSpan: -1, Jumbo: rec.jumbo}
+	sig := RichSignal{ID: id, Box: c.Signal(id), HoveredSpan: -1, ClickedSpan: -1, SecondarySpan: -1, Jumbo: rec.jumbo}
 	if !links {
 		return sig
 	}
@@ -351,10 +360,11 @@ func (c *Context) RichText(key Key, body []byte, spans []Span, st *RichStyles, o
 	}
 	var prev text.ParaView
 	var prevOK bool
-	if focused || bs.Hovering || bs.Pressed || bs.Released {
+	pointer := bs.Hovering || bs.Pressed || bs.Released || bs.RightClicked
+	if focused || pointer || c.in.NActions > 0 {
 		prev, prevOK = c.prevRich(b)
 	}
-	if pv, ok := prev, prevOK; ok && (bs.Hovering || bs.Pressed || bs.Released) {
+	if pv, ok := prev, prevOK; ok && pointer {
 		span := c.richSpanAt(&pv, b.rp, bs.Mouse[0], bs.Mouse[1])
 		if span >= 0 && pv.Spans[span].Flags&spanHit == 0 {
 			span = -1
@@ -371,6 +381,10 @@ func (c *Context) RichText(key Key, body []byte, spans []Span, st *RichStyles, o
 		}
 		if bs.Clicked && span >= 0 && int32(span+1) == b.pressSpan && !c.selOwnsClick(b.key) {
 			sig.Clicked, sig.ClickedSpan = pv.Spans[span].Tag, span
+		}
+		if bs.RightClicked && span >= 0 {
+			sig.Secondary, sig.SecondarySpan = pv.Spans[span].Tag, span
+			sig.SecondaryAt = [2]float32{c.in.MouseX, c.in.MouseY}
 		}
 	}
 	if bs.Released {
@@ -390,20 +404,48 @@ func (c *Context) RichText(key Key, body []byte, spans []Span, st *RichStyles, o
 			if c.richLinkShown(id) && c.in.Focused && c.keyActivated(RichLinkKey(b.key, j)) {
 				sig.Clicked, sig.ClickedSpan = spans[j].Tag, j
 			}
+			if c.richLinkShown(id) && c.in.Focused && c.TakeKey(KeyF10, ModShift) {
+				c.richSecondary(&sig, b, &pv, spans, j)
+			}
 		}
 	}
 	for i := 0; i < c.in.NActions; i++ {
 		a := &c.in.Actions[i]
-		if a.Action&ActPress == 0 {
+		if a.Action&(ActPress|ActShowMenu) == 0 {
 			continue
 		}
 		for j := range spans {
-			if spans[j].Flags&spanHit != 0 && a.Key == RichLinkKey(b.key, j) {
+			if spans[j].Flags&spanHit == 0 || a.Key != RichLinkKey(b.key, j) {
+				continue
+			}
+			if a.Action&ActPress != 0 {
 				sig.Clicked, sig.ClickedSpan = spans[j].Tag, j
+			}
+			if a.Action&ActShowMenu != 0 {
+				pv := prev
+				if !prevOK || j >= len(pv.Spans) {
+					pv = text.ParaView{}
+				}
+				c.richSecondary(&sig, b, &pv, spans, j)
 			}
 		}
 	}
 	return sig
+}
+
+// richSecondary reports span j of RichText box b as asking for its context
+// menu from the keyboard or an assistive technology: the menu opens at the
+// span's bottom left as pv (the previous frame's layout) placed it, or at the
+// box's when pv does not hold the span.
+func (c *Context) richSecondary(sig *RichSignal, b *box, pv *text.ParaView, spans []Span, j int) {
+	sig.Secondary, sig.SecondarySpan = spans[j].Tag, j
+	sig.SecondaryAt = [2]float32{b.rect[0], b.rect[3]}
+	if j < len(pv.Spans) {
+		c.linkRects(b, pv, j, b.rp)
+		if len(c.rects) > 0 {
+			sig.SecondaryAt = [2]float32{c.rects[0][0], c.rects[0][3]}
+		}
+	}
 }
 
 // RichLinkKey returns the focus and accessibility key of span i (its index,
@@ -909,7 +951,7 @@ func (c *Context) semLinks(dst *SemTree, b *box, rec *semRec) {
 				bounds = [4]float32{min(bounds[0], q[0]), min(bounds[1], q[1]), max(bounds[2], q[2]), max(bounds[3], q[3])}
 			}
 		}
-		n := SemNode{Key: RichLinkKey(b.key, i), Role: RoleLink, Actions: ActPress | ActFocus, Bounds: bounds,
+		n := SemNode{Key: RichLinkKey(b.key, i), Role: RoleLink, Actions: ActPress | ActFocus | ActShowMenu, Bounds: bounds,
 			Parent: rec.node, FirstChild: -1, NextSibling: -1}
 		if b.flags&Disabled != 0 {
 			n.State, n.Actions = SemDisabled, 0

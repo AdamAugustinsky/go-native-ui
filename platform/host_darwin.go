@@ -114,6 +114,7 @@ type hostSlot struct {
 	rect, clipR  [4]float32
 	shown        bool // on screen (not hidden)
 	passScroll   bool // HostOptions.PassScroll
+	onTop        bool
 }
 
 // hostState is the window's hosts.
@@ -201,6 +202,7 @@ func (w *Window) newHost(kind HostKind, o HostOptions, pinned bool) (HostID, err
 		gen = 1
 	}
 	*s = hostSlot{live: true, gen: gen, kind: kind, command: o.Command, enabled: !o.Disabled, clip: clip, passScroll: o.PassScroll}
+	s.onTop = o.OnTop
 	var v objc.ID
 	switch kind {
 	case HostButton:
@@ -248,7 +250,21 @@ func (w *Window) newHost(kind HostKind, o HostOptions, pinned bool) (HostID, err
 	} else {
 		objc.Send1(clip, selAddSubview, uintptr(v))
 		objc.Send(v, selReleaseObj) // the clip owns it
-		objc.Send1(w.content, selAddSubview, uintptr(clip))
+		var top objc.ID
+		if !s.onTop {
+			for j := range h.slots {
+				if sibling := &h.slots[j]; sibling.live && sibling.onTop {
+					top = sibling.clip
+					break
+				}
+			}
+		}
+		if top != 0 {
+			// NSWindowBelow. Keep the subview order and hit testing in sync.
+			objc.Send3(w.content, objc.Sel("addSubview:positioned:relativeTo:"), uintptr(clip), ^uintptr(0), uintptr(top))
+		} else {
+			objc.Send1(w.content, selAddSubview, uintptr(clip))
+		}
 		objc.Send(clip, selReleaseObj) // the container owns it
 	}
 	liveHosts.Add(1)

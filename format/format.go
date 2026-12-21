@@ -31,6 +31,10 @@ type Locale struct {
 	// Date and DateTime are time.Format layouts for a short date and a date
 	// with the time ("02/01/06", "02/01/2006 15:04").
 	Date, DateTime string
+	// Calendar headings group dated rows by day. A nonempty DayOf puts
+	// the day first, e.g. "3 de dezembro de 2025" in Portuguese.
+	Today, Yesterday, Undated, DayOf string
+	Months                           [12]string
 	// ZeroIsOne makes Plural take the singular for 0 as well as 1, as CLDR's
 	// Portuguese plural rule does.
 	ZeroIsOne bool
@@ -55,6 +59,8 @@ var English = Locale{
 	Now: "now", Minutes: "m", Hours: "h", Days: "d", Weeks: "w",
 	Decimal: ".", Group: ",", Thousand: "K", Million: "M", Billion: "B",
 	Date: "01/02/06", DateTime: "01/02/2006 15:04",
+	Today: "Today", Yesterday: "Yesterday", Undated: "No date",
+	Months:      [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"},
 	EveryMinute: "Every minute", EveryHour: "Every hour", EveryDay: "Every day", EveryWeek: "Every week",
 	Every: "Every ", Minutes2: " minutes", Hours2: " hours", Days2: " days", Weeks2: " weeks",
 	Daily: "Every day", Weekdays: "Weekdays", Weekends: "Weekends", MonthDay: "Monthly on day ", At: " at ",
@@ -66,6 +72,8 @@ var PtBR = Locale{
 	Now: "agora", Minutes: "m", Hours: "h", Days: "d", Weeks: "sem",
 	Decimal: ",", Group: ".", Thousand: " mil", Million: " mi", Billion: " bi",
 	Date: "02/01/06", DateTime: "02/01/2006 15:04", ZeroIsOne: true,
+	Today: "Hoje", Yesterday: "Ontem", Undated: "Sem data", DayOf: " de ",
+	Months:      [12]string{"janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"},
 	EveryMinute: "A cada minuto", EveryHour: "A cada hora", EveryDay: "Todo dia", EveryWeek: "Toda semana",
 	Every: "A cada ", Minutes2: " minutos", Hours2: " horas", Days2: " dias", Weeks2: " semanas",
 	Daily: "Todo dia", Weekdays: "De segunda a sexta", Weekends: "Sábado e domingo", MonthDay: "Todo dia ", At: " às ",
@@ -93,6 +101,7 @@ func SetLocale(l Locale) {
 		{&l.Now, e.Now}, {&l.Minutes, e.Minutes}, {&l.Hours, e.Hours}, {&l.Days, e.Days}, {&l.Weeks, e.Weeks},
 		{&l.Decimal, e.Decimal}, {&l.Group, e.Group}, {&l.Thousand, e.Thousand}, {&l.Million, e.Million}, {&l.Billion, e.Billion},
 		{&l.Date, e.Date}, {&l.DateTime, e.DateTime},
+		{&l.Today, e.Today}, {&l.Yesterday, e.Yesterday}, {&l.Undated, e.Undated},
 		{&l.EveryMinute, e.EveryMinute}, {&l.EveryHour, e.EveryHour}, {&l.EveryDay, e.EveryDay}, {&l.EveryWeek, e.EveryWeek},
 		{&l.Every, e.Every}, {&l.Minutes2, e.Minutes2}, {&l.Hours2, e.Hours2}, {&l.Days2, e.Days2}, {&l.Weeks2, e.Weeks2},
 		{&l.Daily, e.Daily}, {&l.Weekdays, e.Weekdays}, {&l.Weekends, e.Weekends}, {&l.MonthDay, e.MonthDay}, {&l.At, e.At},
@@ -101,6 +110,9 @@ func SetLocale(l Locale) {
 	}
 	for i := range l.Weekday {
 		fill(&l.Weekday[i], e.Weekday[i])
+	}
+	for i := range l.Months {
+		fill(&l.Months[i], e.Months[i])
 	}
 	cur.Store(&l)
 }
@@ -211,6 +223,45 @@ func Date(t time.Time) string { return t.Format(loc().Date) }
 
 // DateTime is t's date and time ("02/01/2006 15:04" in Portuguese).
 func DateTime(t time.Time) string { return t.Format(loc().DateTime) }
+
+// Day is a calendar day, independent of the length of the day in a local
+// time zone. Undated is the group for rows with no timestamp.
+type Day int64
+
+const Undated Day = -1 << 62
+
+// DayAt uses t's own location. The zero time denotes an absent timestamp.
+func DayAt(t time.Time) Day {
+	if t.IsZero() {
+		return Undated
+	}
+	y, m, d := t.Date()
+	return Day(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
+}
+
+// DayHeading names a group relative to today, including the year only
+// when it differs from today's.
+func DayHeading(d, today Day) string {
+	l := loc()
+	switch d {
+	case Undated:
+		return l.Undated
+	case today:
+		return l.Today
+	case today - 1:
+		return l.Yesterday
+	}
+	t := time.Unix(int64(d)*86400, 0).UTC()
+	month, day := l.Months[t.Month()-1], strconv.Itoa(t.Day())
+	text, sep := month+" "+day, ", "
+	if l.DayOf != "" {
+		text, sep = day+l.DayOf+month, l.DayOf
+	}
+	if today == Undated || t.Year() != time.Unix(int64(today)*86400, 0).UTC().Year() {
+		text += sep + strconv.Itoa(t.Year())
+	}
+	return text
+}
 
 // Schedule is a schedule in words: "every <n><m|h|d>" ("A cada 5 minutos",
 // "Toda semana") or a cron line that runs at a fixed time daily, on

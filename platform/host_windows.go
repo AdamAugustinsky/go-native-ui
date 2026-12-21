@@ -43,6 +43,7 @@ import (
 // hostSlot is one host of the window.
 type hostSlot struct {
 	live         bool
+	onTop        bool
 	gen          uint32
 	kind         HostKind
 	clip, view   uintptr // the container child window and the host's view in it (both destroyed with the host)
@@ -240,6 +241,12 @@ func (w *Window) NewHost(kind HostKind, o HostOptions) (HostID, error) {
 		gen = 1
 	}
 	*s = hostSlot{live: true, gen: gen, kind: kind, clip: clip, view: view}
+	s.onTop = o.OnTop
+	for j := range h.slots {
+		if sibling := &h.slots[j]; sibling.live && sibling.onTop {
+			win32.Call(pSetWindowPos, sibling.clip, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
+		}
+	}
 	h.n++
 	h.dirty = true
 	liveHosts.Add(1)
