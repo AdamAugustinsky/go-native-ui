@@ -70,6 +70,11 @@ type VListOpts struct {
 	// it sideways. A styled list builds its horizontal bar from Body as its
 	// vertical one (base.ScrollBoth).
 	ContentW float32
+	// FadeEnd, with ContentW, fades the items out over the view's last
+	// FadeEnd pixels while the content goes on past it, so that a line cut
+	// there reads as one that goes on (ui.Context.NextScrollFade); the items
+	// that do not scroll sideways (ItemFixedX) stay whole.
+	FadeEnd float32
 }
 
 // VList is an open variable-height list (BeginVList). Build the items First to
@@ -324,6 +329,7 @@ func BeginVList(c *ui.Context, label string, st *VListState, o VListOpts) VList 
 	bf := ui.ScrollY | ui.Focusable | ui.FocusList
 	if v.minW > 0 {
 		bf |= ui.ScrollX // the items, as wide as the content, overflow it
+		c.NextScrollFade(o.FadeEnd)
 	}
 	v.Body = c.BoxKeyed(bf, bkey, nil)
 
@@ -596,6 +602,9 @@ func (v *VList) item(i int, fixed bool) uint64 {
 		fl = ui.FloatingX
 		c.NextPos(0, 0)
 		c.NextSize(ui.Pct(1), ui.Children(1))
+	}
+	if fixed {
+		c.NextUnfaded()
 	}
 	c.NextRole(ui.RoleListItem)
 	c.NextSemPos(i, v.Len)

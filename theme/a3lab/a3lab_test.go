@@ -20,7 +20,7 @@ func TestApply(t *testing.T) {
 		want := map[theme.Role]uint32{
 			theme.Accent:       a3lab.Rust<<8 | 0xFF,
 			theme.Field:        tk.Sidebar<<8 | 0xFF,
-			theme.Pane:         tk.Bg<<8 | 0xFF,
+			theme.Pane:         tk.Pane<<8 | 0xFF,
 			theme.Raised:       tk.Card<<8 | 0xFF,
 			theme.Link:         tk.RustText<<8 | 0xFF,
 			theme.SidebarSel:   theme.ColA(tk.Fg, tk.Active),
@@ -75,7 +75,7 @@ func TestTextContrast(t *testing.T) {
 	for _, tk := range []*a3lab.Tokens{&a3lab.Light, &a3lab.Dark} {
 		op := func(c uint32) uint32 { return c<<8 | 0xFF }
 		chosen := theme.ColA(tk.Fg, tk.Active)
-		for _, bg := range []uint32{tk.Sidebar, tk.Bg, tk.Card} {
+		for _, bg := range []uint32{tk.Sidebar, tk.Bg, tk.Pane, tk.Card} {
 			check := func(name string, fg, under uint32) {
 				if c := theme.Contrast(op(fg), under); c < 4.5 {
 					t.Errorf("%s #%06X on #%08X: %.2f:1, want 4.5:1", name, fg, under, c)

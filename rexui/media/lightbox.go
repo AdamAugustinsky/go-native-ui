@@ -50,13 +50,23 @@ type LightboxRecipe struct {
 	Fade float32
 	// Zoom is the zoomed picture's size over its fitted one.
 	Zoom float32
-	// Button is the toolbar's and the arrows' buttons, light on the ink.
-	Button rexui.ButtonRecipe
+	// BarFill is the toolbar's own colour, so that what lies under the window's
+	// top does not read through the name and the actions.
+	BarFill uint32
+	// Button is the arrows' and the failed picture's buttons, light on the ink;
+	// Action the toolbar's, bare until the pointer is on them.
+	Button, Action rexui.ButtonRecipe
 }
 
 // LightboxLook is the lightbox's recipe.
 var LightboxLook = LightboxRecipe{
-	Backdrop: 0x14110FFF, Alpha: 0.8, Margin: 48, Bar: 52, Fade: 0.16, Zoom: 2,
+	Backdrop: 0x08080CFF, Alpha: 0.88, Margin: 48, Bar: 52, Fade: 0.16, Zoom: 2, BarFill: 0x08080CFF,
+	Action: rexui.ButtonRecipe{
+		Fill: rexui.None, Label: rexui.OfRGBA(0xFFFFFFD9), FillInactive: rexui.None, LabelInactive: rexui.OfRGBA(0xFFFFFFD9),
+		FillHover: rexui.OfRGBA(0xFFFFFF24), FillPressed: rexui.OfRGBA(0xFFFFFF38), LabelPressed: rexui.OfRGBA(0xFFFFFFFF),
+		FillDisabled: rexui.None, LabelDisabled: rexui.OfRGBA(0xFFFFFF66),
+		Rim: rexui.None, RimInactive: rexui.None, Highlight: rexui.None, Hover: base.HoverOn,
+	},
 	Button: rexui.ButtonRecipe{
 		Fill: rexui.OfRGBA(0xFFFFFF1F), Label: rexui.OfRGBA(0xFFFFFFF2), FillInactive: rexui.OfRGBA(0xFFFFFF1F), LabelInactive: rexui.OfRGBA(0xFFFFFFF2),
 		FillHover: rexui.OfRGBA(0xFFFFFF33), FillPressed: rexui.OfRGBA(0xFFFFFF47), LabelPressed: rexui.OfRGBA(0xFFFFFFFF),
@@ -75,6 +85,9 @@ type LightboxOpts struct {
 	Failed, Loading string
 	// Actions are the toolbar's buttons, before the close button.
 	Actions []string
+	// ActionIcons, when as long as Actions, shows each action as its icon,
+	// named by Actions in its tooltip.
+	ActionIcons []icon.ID
 	// Close, Prev and Next name the buttons; their icons (0: a glyph).
 	Close, Prev, Next             string
 	CloseIcon, PrevIcon, NextIcon icon.ID
@@ -265,8 +278,9 @@ func Lightbox(k *base.Kit, label string, st *LightboxState, o LightboxOpts) Ligh
 	c.NextAxis(ui.AxisX)
 	c.NextCross(ui.CrossCenter)
 	c.NextPadding(pad+theme.Snap(o.Lead*sc), 0, pad, 0)
-	c.NextGap(8 * sc)
-	c.Push(c.BoxKeyed(base.Floating, ui.KeyN(key, 6), nil))
+	c.NextGap(theme.Space1 * sc)
+	c.NextBG(theme.WithAlpha(rc.BarFill, 1))
+	c.Push(c.BoxKeyed(base.Floating|ui.DrawBackground, ui.KeyN(key, 6), nil))
 	if o.Count > 1 {
 		f := c.Fmt()
 		f.Int(st.Index + 1).Str(" / ").Int(o.Count)
@@ -276,15 +290,19 @@ func Lightbox(k *base.Kit, label string, st *LightboxState, o LightboxOpts) Ligh
 	k.NextWidth(ui.Grow(1))
 	rexui.Label(k, it.Name+"###name", rexui.LabelOpts{Color: rexui.OfRGBA(0xFFFFFFB3), Truncate: true})
 	for i, a := range o.Actions {
-		if rexui.Button(k, a+"###a"+strconv.Itoa(i), rexui.ButtonOpts{Recipe: &rc.Button}).Clicked {
+		if len(o.ActionIcons) == len(o.Actions) {
+			if action(k, o.ActionIcons[i], a).Clicked {
+				sig.Action = i
+			}
+		} else if rexui.Button(k, a+"###a"+strconv.Itoa(i), rexui.ButtonOpts{Recipe: &rc.Action}).Clicked {
 			sig.Action = i
 		}
 	}
 	var cs base.Signal
 	if o.CloseIcon != 0 {
-		cs = rexui.IconButton(k, o.CloseIcon, o.Close, rexui.IconButtonOpts{Recipe: &rc.Button, Round: true})
+		cs = action(k, o.CloseIcon, o.Close)
 	} else {
-		cs = rexui.Button(k, "×###"+o.Close, rexui.ButtonOpts{Recipe: &rc.Button})
+		cs = rexui.Button(k, "×###"+o.Close, rexui.ButtonOpts{Recipe: &rc.Action})
 	}
 	if cs.Clicked {
 		closed = true
@@ -299,4 +317,13 @@ func Lightbox(k *base.Kit, label string, st *LightboxState, o LightboxOpts) Ligh
 		c.RequestFrame()
 	}
 	return sig
+}
+
+// action is a toolbar action drawn as its icon, named by its tooltip.
+func action(k *base.Kit, ic icon.ID, name string) base.Signal {
+	hit := theme.Snap(k.Pt(theme.Space8))
+	k.NextSize(ui.Px(hit), ui.Px(hit))
+	s := rexui.IconButton(k, ic, name, rexui.IconButtonOpts{Recipe: &LightboxLook.Action})
+	rexui.Tooltip(k, s.ID, name)
+	return s
 }

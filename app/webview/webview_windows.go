@@ -132,7 +132,8 @@ const (
 	navDoneGetID          = 5
 	newWinGetURI          = 3 // ICoreWebView2NewWindowRequestedEventArgs
 	newWinPutHandled      = 6
-	permGetKind           = 4 // ICoreWebView2PermissionRequestedEventArgs
+	permGetURI            = 3 // ICoreWebView2PermissionRequestedEventArgs
+	permGetKind           = 4
 	permPutState          = 7
 	dlStartGetOperation   = 3 // ICoreWebView2DownloadStartingEventArgs
 	dlStartPutCancel      = 5
@@ -689,7 +690,7 @@ func osNew(w *platform.Window, o *Options) (backend, platform.HostID, uint32, er
 	}
 	// the window hosts our window in a clip container (W3), and tells us its
 	// size and whether it shows
-	host, err := w.NewHost(platform.HostView, platform.HostOptions{View: hwnd, Focusable: true})
+	host, err := w.NewHost(platform.HostView, platform.HostOptions{View: hwnd, Focusable: true, OnTop: o.OnTop})
 	if err != nil {
 		call(pDestroyWindow, hwnd)
 		return nil, 0, 0, err
@@ -833,7 +834,12 @@ func (v *view) ready(hr int32, ctrl uintptr) {
 	v.showState(v.shown)
 	if u := v.pending; u != "" {
 		v.pending = ""
-		comh(v.wv, wvNavigate, uintptr(unsafe.Pointer(wide(u))))
+		// The caller already returned while the controller was starting.
+		// Report an immediate navigation error through the usual event.
+		if err := v.navigate(u); err != nil {
+			v.st.Loading = false
+			v.post(LoadFailed, 0, 0)
+		}
 	}
 }
 
@@ -923,7 +929,7 @@ func (v *view) showState(vis bool) {
 		}
 		return
 	}
-	if v.wv3 != 0 {
+	if v.wv3 != 0 && !v.opt.KeepAlive {
 		if h, err := handler(v.id, hSuspend); err == nil {
 			comh(v.wv3, wvTrySuspend, h.Ptr())
 			h.Release()
@@ -1054,7 +1060,7 @@ func (v *view) navStarting(args uintptr) {
 	u := takeString(v.outPtr)
 	v.outU64 = 0
 	comh(args, navStartGetID, uintptr(unsafe.Pointer(&v.outU64)))
-	if !v.allowedURL(u) {
+	if !v.allowedURL(u) || !v.opt.documentAllowed(u) {
 		comh(args, navStartPutCancel, 1)
 		v.blockID = v.outU64
 		v.block(u, NavigationBlocked)
@@ -1138,7 +1144,15 @@ func (v *view) permission(args uintptr) {
 		comh(args, permPutState, permStateDefault)
 		return
 	}
-	if want != 0 && v.opt.Allow&want == want {
+	allowed := want != 0 && v.opt.Allow&want == want
+	if allowed && v.opt.DocumentURL != "" {
+		v.outPtr = 0
+		comh(args, permGetURI, uintptr(unsafe.Pointer(&v.outPtr)))
+		u := httpURL(takeString(v.outPtr))
+		allowed = u != nil && sameOrigin(httpURL(v.opt.DocumentURL), u.Scheme, u.Hostname(), u.Port()) &&
+			v.opt.documentAllowed(v.st.URL)
+	}
+	if allowed {
 		comh(args, permPutState, permStateAllow)
 		return
 	}

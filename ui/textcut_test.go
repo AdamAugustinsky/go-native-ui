@@ -362,6 +362,11 @@ func TestScrollFadeOnlyWhileMoreFollows(t *testing.T) {
 			c.NextBG(0xFFFFFFFF)
 			c.Box(DrawBackground, fmt.Sprint("cell", i))
 		}
+		c.NextSize(Px(100), Px(5))
+		c.NextPos(0, 0)
+		c.NextBG(0x112233FF)
+		c.NextUnfaded()
+		c.Box(DrawBackground|FloatingX|FloatingY, "header")
 		c.Close()
 	}
 	faded := func() bool {
@@ -376,6 +381,11 @@ func TestScrollFadeOnlyWhileMoreFollows(t *testing.T) {
 	h.frame(build)
 	if !faded() {
 		t.Error("no fade at the end while the content goes on past it")
+	}
+	for _, q := range quadsOf(h) {
+		if q.Color[0]>>8 == 0x112233 && q.FadeX != [2]float32{} {
+			t.Error("a box built with NextUnfaded fades with the scroller")
+		}
 	}
 	h.frame(func(c *Context) { build(c); c.SetScroll(sc, 200, 0) })
 	h.frame(build)

@@ -1,6 +1,7 @@
 package rexui
 
 import (
+	"gonativeui/icon"
 	"gonativeui/platform"
 	"gonativeui/theme"
 	"gonativeui/ui"
@@ -53,6 +54,8 @@ type WebViewOpts struct {
 	// Empty is what a pane with no view says (host 0: no browser view on
 	// this system, or none yet), centred.
 	Empty string
+	// EmptyIcon, when not 0, shows Empty as an EmptyState under this icon.
+	EmptyIcon icon.ID
 }
 
 // WebViewSignal is what a browser pane reports.
@@ -112,8 +115,12 @@ func WebView(k *base.Kit, label string, host platform.HostID, o WebViewOpts) Web
 	sig.Host = c.Host(uint32(host), ui.KeyN(key, 3), ui.HostFocusable)
 	if host == 0 && o.Empty != "" {
 		c.Push(sig.Host)
-		c.NextCenter()
-		Label(k, o.Empty, LabelOpts{Color: rc.Empty})
+		if o.EmptyIcon != 0 {
+			EmptyState(k, o.Empty, EmptyStateOpts{Icon: o.EmptyIcon, HasIcon: true})
+		} else {
+			c.NextCenter()
+			Label(k, o.Empty, LabelOpts{Color: rc.Empty})
+		}
 		c.Pop()
 	}
 

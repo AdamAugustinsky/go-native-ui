@@ -4,7 +4,7 @@ import "testing"
 
 func TestBrandMarkCutouts(t *testing.T) {
 	// At 2× each pixel corresponds to one unit of the source outline.
-	a := New(newText(t), ClaudeCode(12), Codex(12))
+	a := New(newText(t), ClaudeCode(12), Codex(12), AccountStack(12), VideoStack(12))
 	a.Raster(2)
 	for _, tc := range []struct {
 		id    ID
@@ -14,6 +14,8 @@ func TestBrandMarkCutouts(t *testing.T) {
 	}{
 		{NumStandard, "Claude Code", [2]int{12, 8}, [][2]int{{6, 9}, {17, 9}}},
 		{NumStandard + 1, "Codex", [2]int{12, 12}, [][2]int{{8, 12}, {14, 15}}},
+		{NumStandard + 2, "Account stack", [2]int{3, 12}, [][2]int{{8, 10}, {16, 12}}},
+		{NumStandard + 3, "Video stack", [2]int{8, 14}, [][2]int{{11, 10}, {16, 9}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := a.Source(tc.id); got != SourceBrand {

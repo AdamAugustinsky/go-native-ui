@@ -258,3 +258,27 @@ func TestInstalledIsFalseForATestBinary(t *testing.T) {
 		t.Errorf("Supported() = %v", err)
 	}
 }
+
+// tidy removes the executables set aside and then the obsolete files, and
+// nothing else: not the executable, not a file it does not name.
+func TestTidy(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "App.exe")
+	for _, n := range []string{"App.exe", "App.exe.gnui-old-k1", "old-lib.dll", "old-lib.LICENSE.txt", "notes.txt", "App.exe.gnui-new-7"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(n), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tidy(dir, exe, []string{"old-lib.dll", "OLD-LIB.license.txt", "app.exe", "missing.dll"})
+	var left []string
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		left = append(left, e.Name())
+	}
+	if got := strings.Join(left, " "); got != "App.exe App.exe.gnui-new-7 notes.txt" {
+		t.Errorf("left %s", got)
+	}
+	if n := installSize(dir, exe); n != 1 {
+		t.Errorf("installSize = %d KiB, want the executable's 1", n)
+	}
+}

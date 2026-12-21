@@ -28,6 +28,11 @@ type EmptyStateRecipe struct {
 	// MessageW is the widest the message gets, in points; Gap the space
 	// between the parts and ActionGap the one above the button.
 	MessageW, Gap, ActionGap float32
+	// Plate, when not 0, sets the glyph in a rounded square this many points a
+	// side, PlateFill its colour, PlateGap under it: a small icon alone over a
+	// title is a speck in an empty pane.
+	Plate, PlateGap float32
+	PlateFill       Tint
 	// Glyph, Title and Message are the colours.
 	Glyph, Title, Message Tint
 }
@@ -73,7 +78,24 @@ func EmptyState(k *base.Kit, title string, o EmptyStateOpts) EmptyStateSignal {
 	root := c.BoxKeyed(disabledFlag(k), key, nil)
 	c.Push(root)
 	sig := EmptyStateSignal{ID: root}
-	if o.HasIcon {
+	switch {
+	case o.HasIcon && rc.Plate > 0:
+		side := pt(sc, rc.Plate)
+		c.NextSize(ui.Pct(1), ui.Px(side+pt(sc, rc.PlateGap)))
+		c.NextAxis(ui.AxisY)
+		c.NextCross(ui.CrossCenter)
+		c.Push(c.BoxKeyed(0, ui.KeyN(key, 4), nil))
+		c.NextSize(ui.Px(side), ui.Px(side))
+		c.NextRadius(side / 4)
+		c.NextBG(rc.PlateFill.RGBA(r))
+		c.NextAxis(ui.AxisX)
+		c.NextCross(ui.CrossCenter)
+		c.NextJustify(ui.JustifyCenter)
+		c.Push(c.BoxKeyed(ui.DrawBackground, ui.KeyN(key, 5), nil))
+		k.Icon(o.Icon, rc.Glyph.RGBA(r))
+		c.Pop()
+		c.Pop()
+	case o.HasIcon:
 		k.Icon(o.Icon, rc.Glyph.RGBA(r))
 	}
 	st := &r.Styles[theme.StyleTitle3]

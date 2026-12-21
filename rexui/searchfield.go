@@ -20,6 +20,9 @@ type SearchRecipe struct {
 	// (secondaryLabelColor, #757575 measured), ClearHover and ClearPressed
 	// it under the pointer and pressed.
 	Icon, Clear, ClearHover, ClearPressed Tint
+	// Square gives it the text fields' corners in place of a capsule's ends,
+	// for an app whose two kinds of field sit together.
+	Square bool
 }
 
 // SearchLook is the search fields' recipe.
@@ -40,11 +43,10 @@ func SearchField(k *base.Kit, label string, buf *ui.TextBuffer, placeholder stri
 }
 
 // searchDecor builds the magnifying glass and the clear button of the search
-// field ti (h pixels high, the clear button's left edge clearW from its end) and
+// field ti as rc draws them (h pixels high, the clear button's left edge clearW from its end) and
 // applies Escape and the clear button's click to res.
-func searchDecor(k *base.Kit, ti *base.TextInput, buf *ui.TextBuffer, h, clearW float32, res *base.FieldSignal) {
+func searchDecor(k *base.Kit, ti *base.TextInput, rc *SearchRecipe, buf *ui.TextBuffer, h, clearW float32, res *base.FieldSignal) {
 	c, r := k.Context(), k.Theme()
-	rc := &SearchLook
 	wkey := ti.WrapKey
 	if f, disp := k.Icons().Prepare(c, icon.Search, rc.Icon.RGBA(r)); f != 0 {
 		iw, ih := k.IconSize(icon.Search)

@@ -378,6 +378,9 @@ type Event struct {
 
 // Options configure Open.
 type Options struct {
+	// AppID identifies the desktop entry on Linux (Wayland app_id and X11
+	// WM_CLASS). It should match the name of the installed .desktop file.
+	AppID string
 	// Title is the window title.
 	Title         string
 	Width, Height int // logical units (points / DIPs)

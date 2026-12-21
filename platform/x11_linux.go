@@ -275,6 +275,12 @@ func (w *Window) openX11(o Options) (err error) {
 
 	x.aNetWMName = x.intern(nameNetWMName)
 	w.setTitleX11(o.Title)
+	if o.AppID != "" {
+		// ICCCM WM_CLASS contains two NUL-terminated strings, the instance
+		// and the class. The property must be set before mapping the window.
+		id := titleC(nil, o.AppID)
+		x.changeBytes(x.win, x.intern(cstr("WM_CLASS")), xaString, append(id, id...))
+	}
 	if o.MinWidth > 0 || o.MinHeight > 0 {
 		scale := float32(w.s120) / 120
 		x.hints = xSizeHints{flags: pMinSize,

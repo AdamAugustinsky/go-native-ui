@@ -52,6 +52,10 @@ type PictureOpts struct {
 	// Radius rounds it; Hairline draws the theme's separator round it.
 	Radius   float32
 	Hairline bool
+	// Corners, when not zero, is each corner's own radius in place of Radius
+	// (top-left, top-right, bottom-right, bottom-left): the tiles of a
+	// collage, round outside and nearly square where they meet.
+	Corners [4]float32
 }
 
 // PictureSignal is what a picture reports.
@@ -137,7 +141,13 @@ func Picture(k *base.Kit, n uint64, it Item, o PictureOpts) PictureSignal {
 		}
 	}
 	w, h = theme.Snap(w*sc), theme.Snap(h*sc)
-	radius := o.Radius * sc
+	corners := o.Corners
+	if corners == ([4]float32{}) {
+		corners = [4]float32{o.Radius, o.Radius, o.Radius, o.Radius}
+	}
+	for i := range corners {
+		corners[i] *= sc
+	}
 	hair := float32(0)
 	flags := ui.Clickable | ui.DrawBackground
 	if o.Hairline {
@@ -146,7 +156,7 @@ func Picture(k *base.Kit, n uint64, it Item, o PictureOpts) PictureSignal {
 		flags |= ui.DrawBorder
 	}
 	c.NextSize(ui.Px(w), ui.Px(h))
-	c.NextRadius(radius)
+	c.NextRadii(corners[0], corners[1], corners[2], corners[3])
 	c.NextPadding(hair, hair, hair, hair)
 	c.NextBG(PictureLook.Placeholder.RGBA(r))
 	c.NextCursor(ui.CursorPointer)
@@ -159,7 +169,8 @@ func Picture(k *base.Kit, n uint64, it Item, o PictureOpts) PictureSignal {
 		c.Push(sig.ID)
 		k.NextWidth(ui.Pct(1))
 		k.NextHeight(ui.Pct(1))
-		k.Image(1, hd, ui.FitFill, max(radius-hair, 0), "") // the button holds the name
+		im := k.Image(1, hd, ui.FitFill, 0, "") // the button holds the name
+		c.SetRadii(im, max(corners[0]-hair, 0), max(corners[1]-hair, 0), max(corners[2]-hair, 0), max(corners[3]-hair, 0))
 		c.Pop()
 		sig.Ready = true
 	}

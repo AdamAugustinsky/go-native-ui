@@ -64,6 +64,9 @@ const (
 	// TabsNeutral is the same shapes in neutral greys, for apps that are not
 	// tinted.
 	TabsNeutral
+	// TabsPlain is an editor's row of open files: no capsule, the chosen tab a
+	// wash of the ink, the others bare.
+	TabsPlain
 
 	// NumTabsVariants is the number of variants.
 	NumTabsVariants
@@ -204,6 +207,25 @@ var TabsRecipes = [NumTabsVariants]TabsRecipe{
 		Style: theme.StyleBody,
 		TextX: 12, TextXGlyph: 30, GlyphX: 17, TextEnd: 10, Baseline: 16,
 		Close: 16, CloseRight: 12, CloseFill: PairA(0x000000, 0xFFFFFF, 0.08, 0.10),
+		DragStart: 4, Wheel: 24, FadeW: 16,
+	},
+	TabsPlain: {
+		Height: 28, MinW: 64, MaxW: 180, CapsuleRadius: 8, PillRadius: 8,
+		Pill:            [2]Pair{PairA(0x000000, 0xFFFFFF, 0.08, 0.10), PairA(0x000000, 0xFFFFFF, 0.06, 0.08)},
+		Hover:           PairA(0x000000, 0xFFFFFF, 0.045, 0.05),
+		Press:           PairA(0x000000, 0xFFFFFF, 0.08, 0.10),
+		Name:            [2]Pair{PairA(0x000000, 0xFFFFFF, 0.66, 0.66), PairA(0x000000, 0xFFFFFF, 0.92, 0.94)},
+		Detail:          [2]Pair{PairA(0x000000, 0xFFFFFF, 0.45, 0.45), PairA(0x000000, 0xFFFFFF, 0.55, 0.55)},
+		InactiveOpacity: 1, KeyRate: 12, // in a pane, not a titlebar: it does not dim with the window
+		LabelAlpha: [3][3]float32{
+			tabLabelChosen: {0.92, 0.94, 0.6},
+			tabLabelName:   {0.66, 0.74, 0.5},
+			tabLabelDetail: {0.50, 0.60, 0.40},
+		},
+		ChooseRate: 26, SlideRate: 26,
+		UIFont: true, Style: theme.StyleBody,
+		TextX: 10, TextXGlyph: 32, GlyphX: 18, TextEnd: 10, Baseline: 18.5,
+		Close: 16, CloseRight: 14, CloseFill: PairA(0x000000, 0xFFFFFF, 0.08, 0.10),
 		DragStart: 4, Wheel: 24, FadeW: 16,
 	},
 }

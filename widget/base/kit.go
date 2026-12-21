@@ -134,7 +134,18 @@ func (k *Kit) AddIcon(s icon.Spec) icon.ID {
 	return icon.NumStandard + icon.ID(len(k.extra)-1)
 }
 
-// NamedIcon is the ID of the Lucide icon name at 16 pt (icon.Lucide),
+// RegisterIcon makes an app's own symbol available to components that
+// accept an icon name, such as a menu item. Register once during setup.
+func (k *Kit) RegisterIcon(name string, spec icon.Spec) icon.ID {
+	if k.named == nil {
+		k.named = map[string]icon.ID{}
+	}
+	id := k.AddIcon(spec)
+	k.named[name] = id
+	return id
+}
+
+// NamedIcon is the ID of a registered icon or a Lucide icon at 16 pt (icon.Lucide),
 // added to the kit the first time it is asked for: for the icons a component
 // is given by name (ui.MenuItem.Icon). Later calls find it without
 // allocating. Main thread.
@@ -142,12 +153,7 @@ func (k *Kit) NamedIcon(name string) icon.ID {
 	if id, ok := k.named[name]; ok {
 		return id
 	}
-	if k.named == nil {
-		k.named = map[string]icon.ID{}
-	}
-	id := k.AddIcon(icon.Lucide(name))
-	k.named[name] = id
-	return id
+	return k.RegisterIcon(name, icon.Lucide(name))
 }
 
 // KeepIcons has the atlas prepare icons ids ahead of use and again at every

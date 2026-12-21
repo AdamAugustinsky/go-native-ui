@@ -56,6 +56,8 @@ type mdRig struct {
 	w, h  int
 	links []uint32
 	embed func(block int, indent float32) bool
+	help  func(dest []byte) string
+	menus []mdview.MarkdownSignal
 }
 
 func newMDRig(t *testing.T, n int) *mdRig {
@@ -107,11 +109,14 @@ func (g *mdRig) frame() {
 		c.NextPadding(24, 12, 24, 12)
 		c.NextSize(ui.Pct(1), ui.Children(1))
 		c.Push(c.BoxKeyed(0, ui.KeyN(c.ParentKey(), 1), nil))
-		sig := mdview.Markdown(k, ui.KeyN(c.ParentKey(), 0), &g.docs[id], mdview.MarkdownOpts{Item: id, View: &g.view, Embed: g.embed})
+		sig := mdview.Markdown(k, ui.KeyN(c.ParentKey(), 0), &g.docs[id], mdview.MarkdownOpts{Item: id, View: &g.view, Embed: g.embed, LinkHelp: g.help})
 		c.Pop()
 		g.sigs[id] = sig
 		if sig.Link != 0 {
 			g.links = append(g.links, sig.Link)
+		}
+		if sig.Secondary != 0 {
+			g.menus = append(g.menus, sig)
 		}
 	}
 	c.EndSelection()
@@ -277,6 +282,52 @@ func TestMarkdownLinkClick(t *testing.T) {
 	}
 	if !strings.HasPrefix(dest, "https://example.com/pr/") {
 		t.Errorf("the link's destination is %q", dest)
+	}
+}
+
+// A right-click on a link reports it with where its menu opens; the link
+// under the pointer has the tooltip LinkHelp names.
+func TestMarkdownLinkSecondaryAndHelp(t *testing.T) {
+	g := newMDRig(t, 3)
+	var asked string
+	g.help = func(dest []byte) string {
+		asked = string(dest)
+		return "Abrir " + asked
+	}
+	g.k.TooltipDelayNs = 1
+	g.settle()
+	n, ok := g.node(ui.RoleLink, "the PR")
+	if !ok {
+		t.Fatal("no link node")
+	}
+	if n.Actions&ui.ActShowMenu == 0 {
+		t.Errorf("link node actions %v: no show menu", n.Actions)
+	}
+	x, y := (n.Bounds[0]+n.Bounds[2])/2, (n.Bounds[1]+n.Bounds[3])/2
+	g.in.MouseX, g.in.MouseY = x, y
+	g.frames(4)
+	if !strings.HasPrefix(asked, "https://example.com/pr/") {
+		t.Fatalf("LinkHelp asked for %q", asked)
+	}
+	if _, ok := g.node(ui.RoleTooltip, "Abrir https://example.com/pr/"); !ok {
+		t.Error("no tooltip over the hovered link")
+	}
+	g.in.SetButton(ui.ButtonRight, true, 1)
+	g.frame()
+	g.in.SetButton(ui.ButtonRight, false, 0)
+	g.frames(2)
+	if len(g.menus) != 1 || g.menus[0].SecondaryAt != [2]float32{x, y} || len(g.links) != 0 {
+		t.Fatalf("right-click: menus %+v, links %v", g.menus, g.links)
+	}
+	var dest string
+	for id := range g.docs {
+		if d := g.docs[id].LinkDest(g.menus[0].Secondary); d != nil {
+			dest = string(d)
+			break
+		}
+	}
+	if !strings.HasPrefix(dest, "https://example.com/pr/") {
+		t.Errorf("the menu's link is %q", dest)
 	}
 }
 

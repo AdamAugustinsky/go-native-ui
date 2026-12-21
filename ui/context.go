@@ -96,6 +96,7 @@ type boxAttrs struct {
 	cover     bool       // its subtree paints its rect opaque first (NextCover)
 	fadeEnd   float32    // its children fade out over its last fadeEnd pixels (NextFadeEnd)
 	edgeFade  float32    // ... while its content goes on past its end (NextScrollFade)
+	unfaded   bool       // the fades of the boxes around it leave it whole (NextUnfaded)
 	obscured  [2]float32 // a scroll box's view covered at its top and bottom (SetObscured)
 	stopWheel bool       // the wheel over the box scrolls nothing beneath it (StopWheel)
 	passWheel bool       // the wheel and the trackpad scroll the box around it, not it (PassWheel)
@@ -259,6 +260,7 @@ type Context struct {
 	cullBuf    []gpu.Quad // CullCovered's scratch, between frames
 	nextFade   float32    // the next box's children's fade at its end (NextFadeEnd)
 	nextSFade  float32    // ... while more follows (NextScrollFade)
+	nextWhole  bool       // the next box is out of the fades around it (NextUnfaded)
 	emitFade   [2]float32 // while emitting: the fade of the boxes round this one (NextFadeEnd)
 	bd         backdrops  // this frame's backdrops and the next box's (NextBackdrop)
 	mesh       meshes     // this frame's borrowed quad meshes (mesh.go)
@@ -895,7 +897,7 @@ func (c *Context) resetStyles() {
 	c.nextFlags = 0
 	c.nextAudit = 0
 	c.nextCover = false
-	c.nextFade, c.nextSFade = 0, 0
+	c.nextFade, c.nextSFade, c.nextWhole = 0, 0, false
 	c.bd.n, c.bd.hasNext = 0, false
 	c.nextEscClr = false
 	c.nextStill = false
@@ -1072,6 +1074,7 @@ func (c *Context) newBox(flags Flags, key Key) ID {
 	b.cover, c.nextCover = c.nextCover, false
 	b.fadeEnd, c.nextFade = c.nextFade, 0
 	b.edgeFade, c.nextSFade = c.nextSFade, 0
+	b.unfaded, c.nextWhole = c.nextWhole, false
 	c.takeBackdrop(b)
 	if c.hasNextPos {
 		b.fixed = c.nextPos

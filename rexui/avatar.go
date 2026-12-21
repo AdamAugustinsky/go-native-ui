@@ -46,6 +46,9 @@ type AvatarOpts struct {
 	// Images are AvatarStack's pictures, by the index of the names: one that
 	// is set and ready shows in place of that name's initials.
 	Images []img.Handle
+	// Colors optionally sets an initials disc's color by index in an
+	// AvatarStack. A missing entry or zero Tint uses the name's color.
+	Colors []Tint
 	// Pressable makes the avatar a button: it takes the keyboard focus (with
 	// the focus ring), clicks, Enter and Space activate it, and its role is
 	// RoleButton. Read the press with k.SignalOf(id).Clicked on the ID Avatar
@@ -463,6 +466,12 @@ func AvatarStack(k *base.Kit, label string, names []string, max int, o AvatarOpt
 		if i < shown {
 			name = names[i]
 			fill = OfRGBA(legibleUnder(Of(rc.Palette[hashName(name)%uint32(len(rc.Palette))]).RGBA(r), fg))
+			if i < len(o.Colors) && o.Colors[i] != (Tint{}) {
+				fill = o.Colors[i]
+				if theme.Contrast(fill.RGBA(r), fg) < 4.5 {
+					fg = 0x000000FF
+				}
+			}
 		} else {
 			fill, fg = Of(theme.Fill1), r.Colors[theme.Label2]
 		}

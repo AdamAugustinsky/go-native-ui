@@ -63,11 +63,42 @@ type FlatPane struct {
 	// the card along Sides (none when Sides is 0 or Line is None).
 	Line  Tint
 	Sides ui.Sides
+	// Card floats the region on the window's field instead: the theme's pane
+	// radius, the hairline all round (Sides is not read) and FlatCardLook's
+	// shadows under it. The app keeps the cards an inset and a gutter apart
+	// (theme.SetPaneGrid).
+	Card bool
 	// Drag, when not 0, makes the card's top Drag points move the window
 	// (a web app's titlebar region: Electron's -webkit-app-region: drag),
 	// for a window whose titlebar band lies under its cards. What the card
 	// builds there keeps its clicks.
 	Drag float32
+}
+
+// FlatCardRecipe is the shadow under a flat card (FlatPane.Card).
+type FlatCardRecipe struct {
+	// Near is the tight shadow that seats the card, Far the wide one that
+	// lifts it.
+	Near, Far CardShadow
+}
+
+// CardShadow is one shadow of a flat card.
+type CardShadow struct {
+	// Y is how far down it falls and Blur how wide it spreads, in points (a
+	// stylesheet's offset and blur radius).
+	Y, Blur float32
+	// Color is its colour.
+	Color Tint
+}
+
+func (s CardShadow) ui(k *base.Kit) ui.Shadow {
+	return ui.Shadow{OffY: k.Pt(s.Y), Sigma: k.Pt(s.Blur / 2), Color: s.Color.RGBA(k.Theme())}
+}
+
+// FlatCardLook is the flat cards' recipe.
+var FlatCardLook = FlatCardRecipe{
+	Near: CardShadow{Y: 1, Blur: 2, Color: OfPair(0x0000000D, 0x0000004D)},
+	Far:  CardShadow{Y: 4, Blur: 16, Color: OfPair(0x0000000D, 0x00000040)},
 }
 
 // PaneFocus is the pane card in use for an app that lays its cards out in
@@ -152,6 +183,11 @@ func BeginPaneCard(k *base.Kit, o PaneCardOpts) PaneCard {
 			c.NextBG(fill)
 			flags |= ui.DrawBackground
 		}
+		if f.Card {
+			c.NextRadius(r.Px.RadiusLarge)
+			c.NextShadows(FlatCardLook.Near.ui(k), FlatCardLook.Far.ui(k))
+			flags |= ui.DrawShadow
+		}
 	}
 	outer := c.BoxKeyed(flags, key, nil)
 	c.Push(outer)
@@ -207,11 +243,15 @@ func EndPaneCard(k *base.Kit, pc *PaneCard) {
 	if pc.drawn {
 		r.Chrome.EndSurface(c, r, pc.surf, pc.kg)
 	}
-	if f := pc.flat; f != nil && f.Sides != 0 {
+	if f := pc.flat; f != nil && (f.Card || f.Sides != 0) {
 		if line := f.Line.RGBA(r); line != 0 {
 			c.NextSize(ui.Pct(1), ui.Pct(1))
 			c.NextBorder(line, r.Px.BorderW)
-			c.NextBorderSides(f.Sides)
+			if f.Card {
+				c.NextRadius(r.Px.RadiusLarge)
+			} else {
+				c.NextBorderSides(f.Sides)
+			}
 			c.Box(base.Floating|ui.DrawBorder, "flat line")
 		}
 	}
@@ -236,18 +276,10 @@ var PaneHeaderLook = PaneHeaderRecipe{Height: 36, PadL: theme.Space3, PadR: them
 // BeginPaneHeader opens a pane card's title row (Rex's: the title at the
 // leading edge, PaneTitle, and bare symbol actions at the trailing one,
 // PaneAction), a row as wide as the card. Close it with EndPaneHeader.
-func BeginPaneHeader(k *base.Kit, id string) { BeginPaneHeaderHeight(k, id, 0) }
-
-// BeginPaneHeaderHeight is BeginPaneHeader for a row pt points tall (0: the
-// recipe's Height): a header that shares the titlebar's band while a sidebar
-// is hidden, and moves between the two heights as it slides.
-func BeginPaneHeaderHeight(k *base.Kit, id string, pt float32) {
+func BeginPaneHeader(k *base.Kit, id string) {
 	rc := &PaneHeaderLook
-	if pt <= 0 {
-		pt = rc.Height
-	}
 	k.NextWidth(ui.Pct(1))
-	k.NextHeight(k.Fixed(pt))
+	k.NextHeight(k.Fixed(rc.Height))
 	k.NextPadding(rc.PadL, 0, rc.PadR, 0)
 	k.NextGap(rc.Gap)
 	k.NextCross(ui.CrossCenter)

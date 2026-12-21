@@ -210,6 +210,11 @@ func (c *Context) NextFadeEnd(w float32) { c.nextFade = max(w, 0) }
 // renderer does not have yet (gpu.Quad fades along x, towards the right).
 func (c *Context) NextScrollFade(w float32) { c.nextSFade = max(w, 0) }
 
+// NextUnfaded keeps the next box, and all it holds, out of the fades of the
+// boxes around it (NextFadeEnd, NextScrollFade): a file's header, as wide as
+// the view, among the long lines that fade at the view's end.
+func (c *Context) NextUnfaded() { c.nextWhole = true }
+
 // SetFadeEnd is NextFadeEnd for box id, built this frame (a scroll view's
 // viewport, which the widget built).
 func (c *Context) SetFadeEnd(id ID, w float32) {
@@ -220,6 +225,14 @@ func (c *Context) SetFadeEnd(id ID, w float32) {
 
 // NextRadii sets the corner radii (pixels) of the next box: top-left, top-right, bottom-right, bottom-left.
 func (c *Context) NextRadii(tl, tr, br, bl float32) { c.sRadii.set([4]float32{tl, tr, br, bl}) }
+
+// SetRadii is NextRadii for box id, built this frame (an image the widget
+// built with one radius all round, a tile of a collage).
+func (c *Context) SetRadii(id ID, tl, tr, br, bl float32) {
+	if id > 0 && int(id) < len(c.boxes) {
+		c.boxes[id].radii = [4]float32{tl, tr, br, bl}
+	}
+}
 
 // PushRadius pushes the same corner radius r (pixels) on all corners until PopRadii.
 func (c *Context) PushRadius(r float32) { c.sRadii.push([4]float32{r, r, r, r}) }

@@ -336,6 +336,12 @@ func (c *Context) emit(l *gpu.DrawList, id ID, clip [4]float32) {
 	if b.hid {
 		return
 	}
+	if fade := c.emitFade; b.unfaded && fade != ([2]float32{}) {
+		c.emitFade = [2]float32{}
+		c.emit(l, id, clip)
+		c.emitFade = fade
+		return
+	}
 	r := b.rect
 	sized := r[2] > r[0] && r[3] > r[1]
 	visible := intersect(r, clip)
