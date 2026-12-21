@@ -275,3 +275,20 @@ func TestDialogAllocatesNothing(t *testing.T) {
 		}
 	}
 }
+
+// A centred dialog (DialogOpts.Center) has the same room above and below it:
+// its title is PadTop under the sheet's top, its buttons PadBottom over its
+// bottom.
+func TestDialogCenter(t *testing.T) {
+	h := &dialogHarness{opts: rexui.DialogOpts{Center: true}}
+	h.buf.Reserve(64)
+	g := newRig(t, theme.Light, nil, h.build)
+	h.open = true
+	g.settle()
+	rc, sc := &rexui.DialogLook, g.k.Scale()
+	above := g.node(ui.RoleLabel, "Rename “Report”").Bounds[1] - rc.PadTop*sc
+	below := float32(g.h) - g.node(ui.RoleButton, "Cancel").Bounds[3] - rc.PadBottom*sc
+	if d := above - below; d < -4 || d > 4 {
+		t.Errorf("the sheet has %v px above it and %v below", above, below)
+	}
+}

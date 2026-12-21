@@ -77,7 +77,8 @@ func Mode(dark bool) *Tokens {
 // look, owned whatever the system's are: the
 // field (what a flat sidebar shows) paper, the panes the main column's
 // colour, what is raised the cards' white; the labels the stylesheet's
-// opaque greys, the lines and the rows' states the ink at an opacity, text
+// opaque greys, the lines and the rows' states the ink at an opacity, every
+// other neutral a token too (neutrals), text
 // fields outlined in --field-edge; rust as the accent, the selection and
 // the focus ring, rust's text colour on the links; the stylesheet's green,
 // red and warning (Orange). Text is drawn as the web
@@ -134,5 +135,69 @@ func Apply(th *theme.Theme) {
 		set(theme.Green, op(t.OK))
 		set(theme.Red, op(t.Danger))
 		set(theme.Orange, op(t.Warn))
+		t.neutrals(set)
 	}
+}
+
+// neutrals sets the roles AppKit draws in its own greys (the window's and a
+// control's backgrounds, the fills, a source list, a group box, a capsule)
+// from the tokens. The brand's neutrals are tinted, paper and ink, so one
+// AppKit grey left beside them reads as a stain: a group box at #252525 on
+// the ink's #111117, a sidebar in a sheet at #2A2A2A.
+//
+// A group box is the main column's colour (.sub-account: --bg on a card's
+// sheet); on the main column itself use Raised and a hairline.
+func (t *Tokens) neutrals(set func(theme.Role, uint32)) {
+	op := func(c uint32) uint32 { return c<<8 | 0xFF }
+	fg := func(a float32) uint32 { return theme.ColA(t.Fg, a) }
+	on := func(a float32, under uint32) uint32 { return theme.Over(fg(a), op(under)) }
+	// the backgrounds
+	set(theme.Window, op(t.Bg))
+	set(theme.UnderPage, op(t.Sidebar))
+	set(theme.ControlBackground, op(t.Card))
+	set(theme.TextBackground, op(t.Card))
+	set(theme.InputFill, op(t.Card))
+	set(theme.GroupBox, op(t.Bg))
+	set(theme.AltRow, fg(t.Hover))
+	// the ink at an opacity: AppKit's fills are black or white at the same
+	set(theme.Label5, fg(0.05))
+	set(theme.TextDisabled, fg(0.32))
+	set(theme.Fill1, fg(0.10))
+	set(theme.Fill2, fg(t.Active))
+	set(theme.Fill3, fg(t.Hover))
+	set(theme.Fill4, fg(0.03))
+	set(theme.Fill5, fg(0.01))
+	set(theme.FillHover, fg(0.12))
+	set(theme.FillPressed, fg(0.16))
+	set(theme.FillDisabled, fg(0.04))
+	set(theme.SelectionUnemph, on(t.Active, t.Card))
+	set(theme.TextSelectionUnemph, on(t.Active, t.Card))
+	// the text
+	set(theme.HeaderText, op(t.Fg))
+	set(theme.SelectedText, op(t.Fg))
+	set(theme.ControlText, op(t.Fg))
+	set(theme.TitleText, op(t.Fg))
+	set(theme.TitleTextInactive, op(t.Fg35))
+	set(theme.ToolbarSymbolInactive, op(t.Fg35))
+	set(theme.SelectedRowTextInactive, op(t.Fg50))
+	// a source list, on the sidebar's paper
+	set(theme.SidebarFill, op(t.Sidebar))
+	set(theme.SidebarFillInactive, op(t.Sidebar))
+	set(theme.SidebarLabel, op(t.Fg))
+	set(theme.SidebarLabelInactive, op(t.Fg50))
+	set(theme.SidebarHeader, op(t.Fg50))
+	set(theme.SidebarHeaderInactive, op(t.Fg35))
+	set(theme.SidebarDetail, op(t.Fg50))
+	set(theme.SidebarSearchFill, on(t.Hover, t.Sidebar))
+	set(theme.SidebarSearchFillInactive, on(t.Hover, t.Sidebar))
+	// a toolbar's capsules and the lines under a bar
+	set(theme.CapsuleFill, op(t.Card))
+	set(theme.CapsuleFillInactive, op(t.Bg))
+	set(theme.CapsuleRim, fg(t.LineStrong))
+	set(theme.CapsuleRimInactive, fg(t.Line))
+	set(theme.CapsuleHighlight, 0)
+	set(theme.ScrollEdgeBar, op(t.Bg))
+	set(theme.ScrollEdgeBarInactive, op(t.Bg))
+	set(theme.ScrollEdgeLine, fg(t.Line))
+	set(theme.AccessoryLine, fg(t.Line))
 }

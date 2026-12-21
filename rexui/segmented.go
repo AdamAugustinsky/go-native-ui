@@ -52,6 +52,14 @@ type SegmentedRecipe struct {
 	// Capsule makes the track and the chosen segment capsules at every
 	// size (Rex's tab capsule); otherwise the size's corner radius.
 	Capsule bool
+	// Inset is the track's margin round the segments, in points: the chosen
+	// one is then a tile in the track, rounded that much less than it, and
+	// not a stretch of it (0: AppKit's, flush).
+	Inset float32
+	// Raised lifts the chosen segment off the track: a hairline and a
+	// contact shadow (theme.LiftControl's), so that it reads as chosen on a
+	// surface of its own colour.
+	Raised bool
 }
 
 // SegmentedLook is the segmented controls' recipe: Rex's capsule track with
@@ -100,7 +108,10 @@ func SegmentedControl(k *base.Kit, label string, sel *int, options []string, o S
 	c.NextAxis(ui.AxisX)
 	c.NextBG(track)
 	c.NextRadius(radius)
+	in := pt(k.Scale(), rc.Inset)
+	c.NextPadding(in, in, in, in)
 	k.ApplySize(ui.Children(1), ui.Px(h))
+	sh, sr := h-2*in, max(radius-in, 0) // a segment's height and corners
 	gid := c.BoxKeyed(ui.DrawBackground, ch.Key, nil)
 	c.Push(gid)
 	var ring base.Visual
@@ -129,18 +140,21 @@ func SegmentedControl(k *base.Kit, label string, sel *int, options []string, o S
 		if fill&0xFF != 0 {
 			flags |= ui.DrawBackground
 		}
+		if rc.Raised && it.On && !disabled {
+			flags |= nextRaised(k)
+		}
 		c.NextBG(fill)
-		c.NextRadius(radius)
+		c.NextRadius(sr)
 		c.NextFont(s.Font.Font)
 		c.NextTextColor(lc)
 		c.NextAlign(ui.AlignCenter)
-		k.BeginChoiceItem(&ch, &it, itemRole, ui.TextSize(2*s.PadX), ui.Px(h), flags, base.StrBytes(opt))
+		k.BeginChoiceItem(&ch, &it, itemRole, ui.TextSize(2*s.PadX), ui.Px(sh), flags, base.StrBytes(opt))
 		// a divider at the segment's right edge, between two segments that
 		// are not chosen
 		if i < n-1 && i != ch.Sel && i+1 != ch.Sel {
 			rr := c.Rect(it.ID)
 			if sw := rr[2] - rr[0]; sw > 0 {
-				theme.At(c, sw-dw/2, theme.Snap((h-dh)/2), dw, dh)
+				theme.At(c, sw-dw/2, theme.Snap((sh-dh)/2), dw, dh)
 				c.NextBG(rc.Divider.RGBA(r))
 				c.NextAuditExempt(ui.AuditOverflow.Mask()) // it straddles the seam with the next segment
 				c.BoxKeyed(ui.DrawBackground|base.Floating, ui.KeyN(it.Key, 1), nil)

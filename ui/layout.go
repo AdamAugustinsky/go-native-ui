@@ -356,7 +356,7 @@ func (c *Context) sizeAxis(a int) {
 					pad := b.padSum(0)
 					ext = CeilText(b.textW+pad) - pad
 				case b.flags&WrapText != 0:
-					ext = c.fontInfo(b.font).lh * float32(max(b.lnN, 1))
+					ext = c.wrapLine(b) * float32(max(b.lnN, 1))
 				default:
 					ext = c.fontInfo(b.font).lh
 				}

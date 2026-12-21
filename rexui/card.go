@@ -46,8 +46,10 @@ type CardOpts struct {
 // CardRecipe is the look of cards.
 type CardRecipe struct {
 	_ [0]func() // not comparable: nothing compares recipes, and their generated == is linked into every app (D101)
-	// Fill is a box's fill (theme.GroupBox).
-	Fill Tint
+	// Fill is a box's fill (theme.GroupBox), Edge its outline, a hairline
+	// inside its edge (none: AppKit's boxes have no border). A theme whose
+	// box is a step from what it sits on wants one.
+	Fill, Edge Tint
 	// Pad is the space inside a box and a Rex card, RowPadX and RowPadY that
 	// inside a form row, TitleX the title's indent and TitleH the height of
 	// the band above the box the title takes, in points (TitleX 10 and
@@ -70,8 +72,8 @@ type CardRecipe struct {
 
 // CardLook is the cards' recipe.
 var CardLook = CardRecipe{
-	Fill: Of(theme.GroupBox),
-	Pad:  12, RowPadX: 10, RowPadY: 0, TitleX: 10, TitleH: 12, RowH: 40,
+	Fill: Of(theme.GroupBox), Edge: None,
+	Pad: 12, RowPadX: 10, RowPadY: 0, TitleX: 10, TitleH: 12, RowH: 40,
 	Title: Of(theme.Label), TitleStyle: theme.StyleSubheadline,
 	Divider: Of(theme.Separator), DividerW: 1,
 }
@@ -158,6 +160,10 @@ func BeginCard(k *base.Kit, label string, o CardOpts) Card {
 	}
 	c.NextSize(ui.Pct(1), ui.Children(1))
 	flags := ui.DrawBackground
+	if edge := rc.Edge.RGBA(r); edge&0xFF != 0 {
+		c.NextBorder(edge, r.Px.BorderW)
+		flags |= ui.DrawBorder
+	}
 	if cd.flat {
 		flags = 0
 	}

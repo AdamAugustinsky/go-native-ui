@@ -114,6 +114,15 @@ func NextSurface(k *base.Kit, radius float32, l theme.Lift) ui.Flags {
 	return nextLifted(c, sa, sb, edge, w)
 }
 
+// nextRaised gives the next box a control's lift (theme.LiftControl): the
+// hairline and contact shadow that hold it off a surface of its own colour.
+func nextRaised(k *base.Kit) ui.Flags {
+	r := k.Theme()
+	ls := &theme.Lifts[theme.LiftControl]
+	a, b := ls.Shadows(r)
+	return nextLifted(k.Context(), a, b, ls.EdgeColor(r), ls.EdgeWidth(r))
+}
+
 // nextLifted gives the next box shadows a and b and an edge of width w
 // (none for 0) and returns the flags that draw them.
 func nextLifted(c *ui.Context, a, b ui.Shadow, edge uint32, w float32) ui.Flags {

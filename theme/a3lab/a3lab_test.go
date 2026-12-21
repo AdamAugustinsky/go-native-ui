@@ -92,3 +92,25 @@ func TestTextContrast(t *testing.T) {
 		}
 	}
 }
+
+// No role keeps an AppKit grey: the brand's neutrals are tinted, so a pure
+// grey beside them reads as a stain (a group box did, and the source list in
+// a settings sheet). Black and white, which shadows, scrims and text on the
+// accent use, are not greys here.
+func TestNoSystemGreys(t *testing.T) {
+	th := rex.Theme()
+	a3lab.Apply(th)
+	// the caret (AppKit's own), the grey named for what it is, and the ink's
+	// wash on white, which rounds to #ECECEC
+	keep := map[theme.Role]bool{theme.Caret: true, theme.Gray: true, theme.SelectionUnemph: true, theme.TextSelectionUnemph: true}
+	for _, m := range []theme.Mode{theme.Light, theme.Dark} {
+		r := th.Resolve(fakeui.New(), 2, m)
+		for i, c := range r.Colors {
+			red, green, blue := c>>24, c>>16&0xFF, c>>8&0xFF
+			if keep[theme.Role(i)] || red != green || green != blue || red == 0 || red == 0xFF {
+				continue
+			}
+			t.Errorf("mode %d %s is a pure grey: #%08X", m, theme.Role(i), c)
+		}
+	}
+}

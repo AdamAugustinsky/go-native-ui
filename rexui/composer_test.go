@@ -430,6 +430,27 @@ func TestComposerCompletionStaysOutsideTheField(t *testing.T) {
 	}
 }
 
+// With a frame round the composer (a card that holds the text and a toolbar)
+// the list is as wide as the frame and against its edge, outside it.
+func TestComposerCompletionTakesTheFrame(t *testing.T) {
+	cr := newComposerRig(t, 600, rexui.ComposerSetup{})
+	var list rexui.CompletionState
+	cr.focus()
+	cr.typeText("hi @a")
+	list.Reset(len(composerItems), true)
+	f := cr.node(ui.RoleGroup, "Message").Bounds
+	frame := [4]float32{f[0] - 12, f[1] - 20, f[2] + 12, f[3] + 60}
+	cr.o.Completion, cr.o.Items, cr.o.CompletionFrame = &list, composerItems, frame
+	cr.settle()
+	lb := cr.node(ui.RoleList, "Suggestions").Bounds
+	if d := (lb[2] - lb[0]) - (frame[2] - frame[0]); d < -1 || d > 1 {
+		t.Errorf("the list is %v px wide, its frame %v", lb[2]-lb[0], frame[2]-frame[0])
+	}
+	if lb[3] > frame[1]+0.5 {
+		t.Errorf("the list ends at %v, over the frame's top edge at %v", lb[3], frame[1])
+	}
+}
+
 // A click on a row is reported and the text keeps the keyboard.
 func TestComposerCompletionClick(t *testing.T) {
 	cr := newComposerRig(t, 400, rexui.ComposerSetup{})

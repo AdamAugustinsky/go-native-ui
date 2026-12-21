@@ -370,6 +370,22 @@ type ComposerOpts struct {
 	Items      []CompletionItem
 	// CompletionLabel is the list's accessible name ("Suggestions").
 	CompletionLabel string
+	// CompletionFrame is the surface the composer sits in, in window pixels
+	// (last frame's: a card with the text, its attachments and a toolbar).
+	// The list is then as wide as it and sits against its edge, outside it,
+	// rather than at the caret against the text's own well, where it would
+	// cover the card's rim. The zero rectangle for none.
+	CompletionFrame [4]float32
+}
+
+// completionEx is what the completion list keeps clear of: the text's field
+// (prev) and the surface round it (CompletionFrame).
+func (o *ComposerOpts) completionEx(prev [4]float32) [4]float32 {
+	f := o.CompletionFrame
+	if f[2] <= f[0] || f[3] <= f[1] || prev[2] <= prev[0] || prev[3] <= prev[1] {
+		return prev
+	}
+	return [4]float32{min(prev[0], f[0]), min(prev[1], f[1]), max(prev[2], f[2]), max(prev[3], f[3])}
 }
 
 // ComposerSignal is what a composer reports in a frame.
@@ -563,7 +579,7 @@ func Composer(k *base.Kit, label string, st *ComposerState, o ComposerOpts) Comp
 		st.cc = composerCmd{list: o.Completion, st: st, rev: st.buf.Rev(), caret: st.buf.Caret()}
 		cc = &st.cc
 		if !hosted { // a hosted editor's height is known once it has taken its signals
-			rows, above, haveRoom = popupRoom(c, sc, prev, 0, len(o.Items))
+			rows, above, haveRoom = popupRoom(c, sc, o.completionEx(prev), 0, len(o.Items))
 			if haveRoom && rows < 1 {
 				cc = nil
 			}
@@ -660,7 +676,7 @@ func Composer(k *base.Kit, label string, st *ComposerState, o ComposerOpts) Comp
 		}
 		st.edPx = editorPx
 		if cc != nil {
-			rows, above, haveRoom = popupRoom(c, sc, prev, grow, len(o.Items))
+			rows, above, haveRoom = popupRoom(c, sc, o.completionEx(prev), grow, len(o.Items))
 			if haveRoom && rows < 1 {
 				cc = nil
 			}
@@ -824,10 +840,14 @@ func Composer(k *base.Kit, label string, st *ComposerState, o ComposerOpts) Comp
 			if !st.caretOK {
 				caret = [4]float32{prev[0], prev[1], prev[0] + 1, prev[3]}
 			}
-			ex := prev
+			ex := o.completionEx(prev)
 			ex[1] -= st.grow
 			ex[3] += st.grow
 			lo := CompletionOpts{Exclude: ex, Above: above, MaxRows: rows}
+			if f := o.CompletionFrame; f[2] > f[0] {
+				caret[0], caret[2] = f[0], f[0]+1
+				lo.Width = (f[2] - f[0]) / sc
+			}
 			name := o.CompletionLabel
 			if name == "" {
 				name = str.Suggestions
@@ -857,7 +877,7 @@ func popupRoom(c *ui.Context, sc float32, ex [4]float32, grow float32, n int) (r
 		return 0, true, false
 	}
 	rc := &CompletionLook
-	rowH, pad := pt(sc, rc.RowH), pt(sc, rc.Pad)
+	rowH, pad := pt(sc, rc.RowH), pt(sc, rc.Pad)+pt(sc, rc.Away)/2
 	_, h := c.Size()
 	fit := func(space float32) int { return max(int((space-2*pad-2)/rowH), 0) } // 2 px for the panel's outline
 	want := min(n, 8)

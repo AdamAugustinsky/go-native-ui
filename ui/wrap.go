@@ -14,7 +14,7 @@ import (
 // breaks at the opportunities of UAX #14 and at newlines, lets white space at
 // a line's end hang outside the width and splits a segment wider than the box
 // between characters. Every line is one line height of the box's font high,
-// as for a label, and aligned by the box's Align.
+// as for a label (or NextLineHeight's), and aligned by the box's Align.
 //
 // Layouts are cached by the layouter, keyed by the text, font and width. An
 // unchanged box reuses its layout within its certified width interval after
@@ -29,6 +29,10 @@ type wrapCache struct {
 	lh   float32
 }
 
+// wrapLine is the line height of the WrapText box b: NextLineHeight's, never
+// under its font's own.
+func (c *Context) wrapLine(b *box) float32 { return max(c.fontInfo(b.font).lh, b.lineH) }
+
 // layoutWrap lays the WrapText box b out at width w.
 func (c *Context) layoutWrap(b *box, w float32) {
 	c.oneFont[0] = b.font
@@ -37,7 +41,7 @@ func (c *Context) layoutWrap(b *box, w float32) {
 	}
 	// The input lives in the Context: passed through the Layouter interface,
 	// a local would escape to the heap.
-	c.para = text.Para{Text: c.fr.Cur().Bytes(b.txt), Fonts: c.oneFont[:], Width: w, LineHeight: c.fontInfo(b.font).lh}
+	c.para = text.Para{Text: c.fr.Cur().Bytes(b.txt), Fonts: c.oneFont[:], Width: w, LineHeight: c.wrapLine(b)}
 	b.para = c.lay.Layout(&c.para)
 	b.paraGen = c.lay.ParaGeneration()
 	b.paraW = w
@@ -66,7 +70,7 @@ func (c *Context) fitWrap(b *box, w float32) {
 	if w < 1 {
 		w = 0
 	}
-	lh := c.fontInfo(b.font).lh
+	lh := c.wrapLine(b)
 	cached := b.wrap
 	if cached.ref != 0 && cached.gen == c.lay.ParaGeneration() && cached.font == b.font && cached.lh == lh {
 		pv := c.lay.Paragraph(cached.ref)
@@ -107,17 +111,17 @@ func (c *Context) fitText(b *box) {
 func (c *Context) emitWrapped(l *gpu.DrawList, b *box, clip [4]float32) {
 	col := b.col(b.textColor)
 	pv := c.wrapView(b)
-	fi := c.fontInfo(b.font)
+	fi, lh := c.fontInfo(b.font), c.wrapLine(b)
 	r := b.rect
 	x0, x1 := r[0]+b.pad[0], r[2]-b.pad[2]
 	y0 := r[1] + b.pad[1]
 	avail := x1 - x0
 	for i := range pv.Lines {
-		top := y0 + float32(i)*fi.lh
+		top := y0 + float32(i)*lh
 		if top >= clip[3] {
 			break
 		}
-		if top+fi.lh <= clip[1] {
+		if top+lh <= clip[1] {
 			continue
 		}
 		ln := &pv.Lines[i]
@@ -134,7 +138,7 @@ func (c *Context) emitWrapped(l *gpu.DrawList, b *box, clip [4]float32) {
 			}
 		}
 		v := text.RunView{Glyphs: pv.Glyphs[ln.G0:ln.G1], X: pv.X[ln.G0:ln.G1], Faces: pv.Faces[ln.G0:ln.G1]}
-		baseline := snap(top + (fi.lh-(fi.ascent+fi.descent))/2 + fi.ascent)
+		baseline := snap(top + (lh-(fi.ascent+fi.descent))/2 + fi.ascent)
 		c.emitGlyphs(l, b, v, x, baseline, clip, [2]float32{}, col)
 	}
 }

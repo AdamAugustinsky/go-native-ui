@@ -440,8 +440,9 @@ func (c *Context) contentUnder(b *box, clip, cover [4]float32, scrolled, mat boo
 							x = x1 - ln.Width
 						}
 					}
-					top := y0 + float32(i)*fi.lh
-					baseline := snap(top + (fi.lh-(fi.ascent+fi.descent))/2 + fi.ascent)
+					lh := c.wrapLine(b)
+					top := y0 + float32(i)*lh
+					baseline := snap(top + (lh-(fi.ascent+fi.descent))/2 + fi.ascent)
 					if under([4]float32{x, baseline - fi.ascent, x + ln.Width, baseline + fi.descent}) {
 						return hit, true
 					}

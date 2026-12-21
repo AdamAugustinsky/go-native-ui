@@ -152,6 +152,12 @@ func labelStyle(k *base.Kit, o *LabelOpts) {
 		col = r.Colors[theme.TextDisabled]
 	}
 	if o.Wrap {
+		// a paragraph's leading is its style's, when that is more than the
+		// font's own rounded up (AppKit's styles: 16 over 15.5, which a
+		// wrapped label there does not have)
+		if o.MetaPt == 0 && o.MonoPt == 0 && st.Cell >= k.TextSystem().Metrics(st.Font).LineHeight+k.Scale() {
+			c.NextLineHeight(st.Cell)
+		}
 		k.ApplySize(ui.Pct(1), ui.TextSize(0))
 	} else if o.Truncate {
 		k.ApplySize(ui.TextSize(0).Strict(0), ui.Px(st.Cell))

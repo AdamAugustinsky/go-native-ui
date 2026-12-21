@@ -65,6 +65,25 @@ func TestStallWatchWritesReports(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+
+	// The next phase stalls and is reported before the first one's end arrives:
+	// each end goes into its own report.
+	first, second := filepath.Join(dir, "stall-29990101-000000.000.log"), filepath.Join(dir, "stall-29990101-000001.000.log")
+	os.WriteFile(first, nil, 0o644)
+	os.WriteFile(second, nil, 0o644)
+	s.resumed <- stallEnd{first, 3 * time.Second}
+	s.resumed <- stallEnd{second, 7 * time.Second}
+	for path, want := range map[string]string{first: "\nresumed after 3.0s\n", second: "\nresumed after 7.0s\n"} {
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if b, _ = os.ReadFile(path); string(b) == want {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s holds %q, want %q", filepath.Base(path), b, want)
+			}
+		}
+		os.Remove(path)
+	}
 	logs, _ := filepath.Glob(filepath.Join(dir, "stall-*.log"))
 	if len(logs) != 2 {
 		t.Errorf("%d reports kept, want 2: %v", len(logs), logs)
