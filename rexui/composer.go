@@ -138,11 +138,9 @@ func NewComposer(w *platform.Window, s ComposerSetup) (*ComposerState, error) {
 	if st.maxLen <= 0 {
 		st.maxLen = 4000
 	}
-	st.buf.Max = st.maxLen
-	st.buf.Reserve(st.maxLen)
-	st.made.Max = st.maxLen
-	st.made.Reserve(st.maxLen)
+	st.buf.Max, st.made.Max = st.maxLen, st.maxLen
 	if w == nil {
+		st.reserve()
 		return st, nil
 	}
 	ed, err := base.NewNativeEditor(w, platform.EditorOptions{
@@ -150,14 +148,26 @@ func NewComposer(w *platform.Window, s ComposerSetup) (*ComposerState, error) {
 		MaxLines: rc.MaxLines[st.variant], InsetX: rc.InsetX, InsetY: rc.InsetY,
 	})
 	if err != nil {
+		st.reserve()
 		if errors.Is(err, errors.ErrUnsupported) {
 			return st, nil
 		}
 		return st, err
 	}
-	ed.Reserve(st.maxLen)
+	ed.Reserve(min(st.maxLen, typedRoom)) // the text is the editor's: the drawn field's buffers stay empty
 	st.ed = ed
 	return st, nil
+}
+
+// typedRoom is the text a field has room for from the start, in bytes: what
+// people type allocates nothing, and what they paste grows the buffers, whatever
+// the longest text allowed.
+const typedRoom = 4000
+
+// reserve makes the drawn field's buffers ready for typing.
+func (s *ComposerState) reserve() {
+	s.buf.Reserve(typedRoom)
+	s.made.Reserve(typedRoom)
 }
 
 // Hosted reports whether the text is a hosted native editor (a drawn
