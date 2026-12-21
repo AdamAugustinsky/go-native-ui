@@ -91,6 +91,8 @@ type Window struct {
 	restartT                       int64
 	trims                          uint64 // idle drawables given back (trimDrawables)
 	trimDue                        bool   // a trimDrawables request is pending
+	trimT                          int64  // when the last trimDrawables gave them back
+	lastTakeT                      int64  // when a frame last asked for its drawable (takeDrawable)
 	onIdle                         func() // SetIdleHandler
 
 	// Live resize (SetFrameHandler). AppKit runs its own loop inside

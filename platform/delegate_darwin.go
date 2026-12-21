@@ -95,6 +95,9 @@ func windowDidChangeOcclusion(c *ffi.CB) {
 		} else if w.panel != nil && !objc.SendBool(w.win, selIsVisible) {
 			w.unlinkHidden() // AppKit ordered the panel out (hidesOnDeactivate)
 		}
+		if w.visible == 0 {
+			w.trimHidden()
+		}
 		w.q.push(e)
 	}
 }
