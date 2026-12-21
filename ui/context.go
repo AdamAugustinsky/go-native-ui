@@ -452,7 +452,8 @@ func New(sh Shaper) *Context {
 		boxes:     make([]box, 1, 256),
 		order:     make([]ID, 0, 256),
 		prevOrder: make([]ID, 0, 256),
-		modalIdx:  -1, // no modal before the first frame
+		cutBuf:    make([]byte, 0, 256), // so that the first long line cut does not allocate in a frame
+		modalIdx:  -1,                   // no modal before the first frame
 	}
 	if l, ok := sh.(Layouter); ok {
 		c.lay = l
