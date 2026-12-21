@@ -42,7 +42,8 @@ func (c *Context) AtlasSync(u Uploader) {
 		c.up = u
 		c.pageTex = c.pageTex[:0]
 		c.pageUploaded = c.pageUploaded[:0]
-		c.dirtyAll() // the new textures are blank
+		c.glyphLines.drop() // they name the old textures
+		c.dirtyAll()        // the new textures are blank
 	}
 	c.syncAtlas()
 }
@@ -94,6 +95,7 @@ func (c *Context) ShareAtlas(s *SharedAtlas) {
 	c.shared, c.up = s, s.up
 	c.pageTex = c.pageTex[:0]
 	c.pageUploaded = c.pageUploaded[:0]
+	c.glyphLines.drop() // they name the old textures
 	if len(s.tex) == 0 {
 		c.dirtyAll()
 	}
@@ -183,6 +185,7 @@ func (c *Context) End(list *gpu.DrawList) {
 		// are dropped (dropStaleGlyphs) instead of being submitted.
 		last := try >= emitTries-1
 		c.finalPass, c.passGen, c.glyphQuads = last, gen, c.glyphQuads[:0]
+		c.glyphLines.begin(gen)
 		c.beginRegions()
 		c.emit(list, c.root, win)
 		for i := 0; i < c.nOvs; i++ { // the overlays above it, in build order
@@ -657,7 +660,7 @@ func (c *Context) emitText(l *gpu.DrawList, b *box, clip [4]float32) {
 		return
 	}
 
-	c.emitGlyphs(l, b, v, x, baseline, tclip, fade, col)
+	c.emitLine(l, b, runLine(b.run, b.runGen, &v), v, x, baseline, tclip, fade, col)
 }
 
 // cutOf is how b's one line of text is cut when it is wider than the box: its
@@ -712,7 +715,7 @@ func (c *Context) emitTruncated(l *gpu.DrawList, b *box, mode TextCut, x0, x1, b
 	}
 	tclip := intersect(clip, [4]float32{x0, clip[1], x1, clip[3]})
 	if !empty(tclip) {
-		c.emitGlyphs(l, b, kv, x, baseline, tclip, [2]float32{}, col)
+		c.emitLine(l, b, runLine(cut.kept, cut.gen, &kv), kv, x, baseline, tclip, [2]float32{}, col)
 	}
 	return true
 }

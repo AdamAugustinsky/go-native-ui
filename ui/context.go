@@ -208,6 +208,7 @@ type Context struct {
 	cuts                 []truncCache
 	cutBuf               []byte // emitTruncated's scratch: the kept text and its "…"
 	cutPool              *core.Pool
+	glyphLines           glyphLines // lines of text with their glyphs looked up (glyphlines.go)
 	root                 ID
 	frame                uint32
 	w, h                 int
