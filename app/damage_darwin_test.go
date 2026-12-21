@@ -80,6 +80,8 @@ type damageBuilder struct {
 	n    int
 	on   bool
 	text [8]string
+
+	rested int // times the back buffer rested
 }
 
 func (b *damageBuilder) Init(a *App) error {
@@ -91,6 +93,12 @@ func (b *damageBuilder) Init(a *App) error {
 
 func (b *damageBuilder) Build(c *ui.Context) {
 	b.n++
+	if b.n%25 == 0 { // a partial frame after the back buffer rested (the window was idle)
+		b.a.restDamage()
+		if b.a.dmg.rests {
+			b.rested++
+		}
+	}
 	k := b.kit
 	k.Begin(c)
 	k.BeginCard("card")
@@ -119,5 +127,8 @@ func runDamageChild() {
 		return
 	}
 	d := &b.a.dmg
-	fmt.Printf("damage: frames %d, partial %d, skipped %d, mismatches %d\n", d.Frames, d.Partial, d.Skipped, d.Mismatches)
+	if b.rested == 0 {
+		fmt.Fprintln(os.Stderr, "gnui damage: the back buffer never rested")
+	}
+	fmt.Printf("damage: frames %d, partial %d, skipped %d, mismatches %d, rested %d\n", d.Frames, d.Partial, d.Skipped, d.Mismatches, b.rested)
 }

@@ -79,6 +79,7 @@ var (
 	rsCopyTex      = objc.Sel("copyFromTexture:toTexture:")
 	rsWidth        = objc.Sel("width")
 	rsHeight       = objc.Sel("height")
+	rsPurgeable    = objc.Sel("setPurgeableState:")
 	rsSetWidth     = objc.Sel("setWidth:")
 	rsSetHeight    = objc.Sel("setHeight:")
 	rsSetStore     = objc.Sel("setStoreAction:")
@@ -1336,6 +1337,36 @@ func (r *Renderer) ReleaseBackBuffer(b uintptr) {
 	if b != 0 {
 		objc.Release(objc.ID(b))
 	}
+}
+
+// Serial is the number of frames encoded so far, for FrameDone.
+func (r *Renderer) Serial() uint64 { return r.serial }
+
+// FrameDone reports, without waiting, whether the GPU has finished every
+// frame encoded up to serial (Serial, read after the frame was encoded).
+func (r *Renderer) FrameDone(serial uint64) bool {
+	for i := range r.slots {
+		if s := &r.slots[i]; s.cb != 0 && s.serial <= serial && objc.Send(s.cb, rsStatus) < 4 { // before Completed
+			return false
+		}
+	}
+	return true
+}
+
+// RestBackBuffer lets the system take back the memory of a back buffer that
+// is not needed for now (MTLPurgeableStateVolatile): it stops counting in
+// the process's footprint at once, and keeps its contents until the memory
+// is wanted elsewhere. Every frame that uses it must be done (FrameDone).
+// WakeBackBuffer before the next frame uses it. Each costs about 1 µs.
+func (r *Renderer) RestBackBuffer(b uintptr) {
+	objc.Send1(objc.ID(b), rsPurgeable, 3) // Volatile
+}
+
+// WakeBackBuffer makes a resting back buffer usable again and reports
+// whether it still holds its contents; if not, draw the frame whole (a Full
+// Damage).
+func (r *Renderer) WakeBackBuffer(b uintptr) (kept bool) {
+	return objc.Send1(objc.ID(b), rsPurgeable, 2) != 4 // NonVolatile; it was Empty
 }
 
 // EncodeDamaged encodes list as Encode does, into back (a back buffer of

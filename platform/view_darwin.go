@@ -192,7 +192,16 @@ func (w *Window) trimDrawables() {
 	objc.F.Reset().Arg(uintptr(w.frameLayer)).Arg(uintptr(selSetDrawableSize)).ArgPoint(other, other).Call(objc.MsgSend)
 	objc.F.Reset().Arg(uintptr(w.frameLayer)).Arg(uintptr(selSetDrawableSize)).ArgPoint(dw, dh).Call(objc.MsgSend)
 	w.trims++
+	if w.onIdle != nil {
+		w.onIdle()
+	}
 }
+
+// SetIdleHandler registers fn to be called, on the main thread and outside
+// any frame, each time the window has been idle long enough to give back its
+// spare drawables (trimAfterNs), so that its owner can give back what only
+// drawing needs. It costs no wakeup of its own. nil removes it. macOS only.
+func (w *Window) SetIdleHandler(fn func()) { w.onIdle = fn }
 
 // cancelTrim drops a pending trimDrawables request (the window closes).
 func (w *Window) cancelTrim() {

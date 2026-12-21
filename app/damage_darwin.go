@@ -18,7 +18,11 @@ type damage struct {
 	epoch  uint32     // the renderer's epoch it was made in
 	serial uint64     // the texture writes seen so far (Renderer.TextureWrites)
 	writes []gpu.TextureWrite
-	stale  bool // a full frame went straight to the drawable
+	stale  bool   // a full frame went straight to the drawable
+	run    int    // full frames in a row that did
+	used   uint64 // the renderer's serial after the last frame drawn into back
+	rests  bool   // back's memory is the system's to take (restDamage)
+	idle   bool   // the window calls restDamage when it goes idle
 
 	read     bool // the environment is read
 	off      bool // GNUI_DAMAGE=0: whole frames, as before D92
@@ -65,6 +69,10 @@ func (a *App) encodeFrame() bool {
 			return true
 		}
 		d.w, d.h, d.epoch = f.W, f.H, epoch
+		if !d.idle {
+			d.idle = true
+			a.Win.SetIdleHandler(a.restDamage)
+		}
 		d.tr.Reset()
 	}
 	var complete bool
@@ -74,8 +82,12 @@ func (a *App) encodeFrame() bool {
 	}
 	if d.direct(d.tr.Frame(&a.list, f.W, f.H, a.cfg.Clear, epoch, d.writes)) {
 		a.R.Encode(f.CmdBuf, f.Target, f.W, f.H, a.cfg.Clear, &a.list)
+		if d.run++; d.run >= restAfterDirect {
+			a.restDamage() // a scroll or an animation of the whole window: nothing reads it
+		}
 		return true
 	}
+	d.run = 0
 	if !d.cur.Full {
 		d.Partial++
 	}
@@ -83,8 +95,32 @@ func (a *App) encodeFrame() bool {
 		d.Skipped++
 		return false
 	}
+	if d.rests {
+		d.rests = false
+		if !a.R.WakeBackBuffer(d.back) {
+			d.cur = gpu.Damage{Full: true} // the system took its memory
+		}
+	}
 	a.R.EncodeDamaged(f.CmdBuf, f.Target, d.back, f.W, f.H, a.cfg.Clear, &a.list, &d.cur)
+	d.used = a.R.Serial()
 	return true
+}
+
+// restAfterDirect is how many whole frames in a row go straight to the
+// drawable before the back buffer rests.
+const restAfterDirect = 8
+
+// restDamage lets the system have the back buffer's memory, a whole window's
+// (15 MB at 2400×1560), until a partial frame needs it again: the window
+// went idle (platform.Window.SetIdleHandler) or draws whole frames. The
+// contents stay unless the memory is wanted elsewhere, so the next frame is
+// usually partial as ever.
+func (a *App) restDamage() {
+	d := &a.dmg
+	if d.back != 0 && !d.rests && a.R != nil && a.R.FrameDone(d.used) {
+		a.R.RestBackBuffer(d.back)
+		d.rests = true
+	}
 }
 
 // direct bypasses the full-window copy during a run of full frames. The
@@ -104,7 +140,7 @@ func (d *damage) direct(next gpu.Damage) bool {
 // logged and heals: the next frame is drawn whole.
 func (a *App) checkDamage() {
 	d := &a.dmg
-	if !d.check || d.back == 0 || d.cur.Full {
+	if !d.check || d.back == 0 || d.cur.Full || d.rests {
 		return
 	}
 	if n := d.w * d.h * 4; len(d.ref) != n {
@@ -127,6 +163,6 @@ func (a *App) releaseDamage() {
 		a.R.ReleaseBackBuffer(d.back)
 		d.back = 0
 	}
-	d.cur, d.stale = gpu.Damage{}, false
+	d.cur, d.stale, d.run, d.rests = gpu.Damage{}, false, 0, false
 	d.ref, d.got = nil, nil
 }
