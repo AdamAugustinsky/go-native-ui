@@ -49,7 +49,7 @@ func TestTrimsAfterABurst(t *testing.T) {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	footprint := sysinfo.Read().Footprint
-	for end := time.Now().Add(10 * time.Second); tr.trims.Load() == n || free() > 1<<20; time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(10 * time.Second); tr.trims.Load() == n || free() >= worth; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("%d trims within 10 s of a burst, %d MB free and still held", tr.trims.Load()-n, free()>>20)
 		}
