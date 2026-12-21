@@ -28,6 +28,7 @@ type entry struct {
 	stage uint8
 	err   uint8
 	queue bool // in the upload queue
+	cold  bool // out of view for a while; its texture is lent, if no other image needs it (lend.go)
 
 	w, h, pad    int32 // image size; replicated border in its buffer and atlas region
 	frames, dlay int32
@@ -49,6 +50,7 @@ func (e *entry) cpuBytes() int64 { return int64(e.w+2*e.pad) * int64(e.h+2*e.pad
 // Cache decodes, uploads and evicts images; see the package comment.
 type Cache struct {
 	r                              Renderer
+	purge                          purger // r, if it can lend textures (lend.go)
 	gpuBudget, cpuBudget, upBudget int64
 	pool                           *task.Pool[job, result]
 	results                        []task.Result[result]
@@ -151,6 +153,7 @@ func NewCache(o Options) *Cache {
 	if ep, ok := o.Renderer.(interface{ Epoch() uint32 }); ok {
 		c.ep, c.epoch = ep, ep.Epoch()
 	}
+	c.purge, _ = o.Renderer.(purger)
 	c.ringCap, c.autoFn = o.AnimRing-1, o.Autoplay
 	if c.autoFn == nil {
 		c.autoFn = func() bool { return systemAutoplay(c.fr) }
@@ -199,13 +202,15 @@ func (c *Cache) Request(key Key, src Source) (Handle, State) {
 	if i := c.find(key); i >= 0 {
 		e := &c.ents[i]
 		c.touch(i)
-		if src.kind == srcLease {
-			src.lease.Release() // not needed: decoded or decoding
+		if e.stage != stFree { // else the system had taken its pixels: decode it again
+			if src.kind == srcLease {
+				src.lease.Release() // not needed: decoded or decoding
+			}
+			if e.stage == stCPU && !e.queue {
+				c.enqueue(i) // evicted from the GPU: upload again
+			}
+			return makeHandle(i, e.gen), stateOf(e.stage)
 		}
-		if e.stage == stCPU && !e.queue {
-			c.enqueue(i) // evicted from the GPU: upload again
-		}
-		return makeHandle(i, e.gen), stateOf(e.stage)
 	}
 	if c.closed || src.kind == srcNone {
 		if src.kind == srcLease {
@@ -325,6 +330,7 @@ func (c *Cache) Info(h Handle) (Info, bool) {
 func (c *Cache) Stats() Stats {
 	s := c.st
 	s.GPUBytes, s.CPUBytes, s.SpareBytes, s.Pages = c.gpuUsed, c.cpuUsed, c.bufs.spare(), 0
+	s.LentBytes = c.lentBytes()
 	for _, p := range c.pages {
 		if p != nil {
 			s.Pages++
@@ -419,6 +425,9 @@ func (c *Cache) Poll() (more bool) {
 		budget -= n
 	}
 	c.trimCPU()
+	if c.purge != nil {
+		c.lend()
+	}
 	return c.upN > 0
 }
 
@@ -490,6 +499,8 @@ func (c *Cache) upload(i int32) bool {
 			return false
 		}
 		pg := c.pages[p]
+		c.takeBack(pg)
+		pg.warm++
 		e.page, e.shelf, e.ax, e.ay, e.tex = int32(p), int32(sh), x, y, pg.tex
 		e.pagePrev, e.pageNext = -1, pg.head
 		if pg.head >= 0 {
@@ -696,6 +707,9 @@ func (c *Cache) evictGPU(i int32) {
 		}
 		if e.pageNext >= 0 {
 			c.ents[e.pageNext].pagePrev = e.pagePrev
+		}
+		if !e.cold {
+			pg.warm--
 		}
 		pg.free(e.ax, e.w+2*e.pad, int(e.shelf))
 		if pg.images == 0 {
@@ -995,13 +1009,17 @@ func (c *Cache) erase(i int32) {
 	}
 }
 
+// touch marks entry i in use this frame. An entry whose pixels the system
+// took while its texture was lent goes (its stage is stFree then).
 func (c *Cache) touch(i int32) {
 	c.ents[i].lastUse = c.frame
-	if c.head == i {
-		return
+	if c.head != i {
+		c.unlink(i)
+		c.pushFront(i)
 	}
-	c.unlink(i)
-	c.pushFront(i)
+	if c.ents[i].cold {
+		c.rewarm(i)
+	}
 }
 
 func (c *Cache) pushFront(i int32) {

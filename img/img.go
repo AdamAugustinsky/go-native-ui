@@ -79,6 +79,11 @@
 // them. GPU eviction or device loss invalidates those handles; Request decodes
 // them again. Animations keep the frame showing for staging and recovery.
 //
+// Where the renderer can (macOS), the textures of images out of view for a few
+// frames are lent to the system: they count toward the budget but not as the
+// app's memory, come back at once, and are lost only when the system runs short
+// of memory. An image lost so is like one evicted.
+//
 // # Animated images
 //
 // Key.Flags Animate makes a GIF, an APNG or a WebP an animation (animated
@@ -333,6 +338,9 @@ type Stats struct {
 	Entries, Ready, Pending, Failed int
 	// GPUBytes is the texture memory in use: atlas pages and own textures.
 	GPUBytes int64
+	// LentBytes is the part of GPUBytes lent to the system: the textures of
+	// images out of view, whose memory it may take when it runs short.
+	LentBytes int64
 	// CPUBytes is the decoded pixels held in memory, and an estimate of what
 	// each animation keeps between frames (its file and its canvases).
 	CPUBytes int64
@@ -348,6 +356,9 @@ type Stats struct {
 	DecodeNs, UploadedBytes int64
 	// EvictedGPU and EvictedCPU count images evicted from each budget.
 	EvictedGPU, EvictedCPU int
+	// Reclaimed counts images whose pixels the system took while their
+	// texture was lent.
+	Reclaimed int
 	// OverBudget counts the uploads made over the GPU budget because every
 	// resident image was in view.
 	OverBudget int
