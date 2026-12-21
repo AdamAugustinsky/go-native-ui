@@ -22,6 +22,7 @@ func TestReleaseBuildsAreTaggedAndDevelopmentBuildsAreNot(t *testing.T) {
 		{"package", buildOptions{}, []string{"build", "-trimpath", "-ldflags=-s -w", "-tags", "gnui_release", "-o", "x", "."}},
 		{"package with tags", buildOptions{Tags: "a,b"}, []string{"build", "-trimpath", "-ldflags=-s -w", "-tags", "a,b,gnui_release", "-o", "x", "."}},
 		{"package that has it", buildOptions{Tags: "gnui_release,a"}, []string{"build", "-trimpath", "-ldflags=-s -w", "-tags", "gnui_release,a", "-o", "x", "."}},
+		{"package with a profile", buildOptions{profile: "p"}, []string{"build", "-trimpath", "-pgo=p", "-ldflags=-s -w", "-tags", "gnui_release", "-o", "x", "."}},
 		{"run", buildOptions{Dev: true}, []string{"build", "-o", "x", "."}},
 		{"run with tags", buildOptions{Dev: true, Tags: "a"}, []string{"build", "-tags", "a", "-o", "x", "."}},
 	} {

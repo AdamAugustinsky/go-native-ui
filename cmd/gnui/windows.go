@@ -397,18 +397,8 @@ func buildWindows(c *Config, arch, out string, files []string, o buildOptions) e
 	}
 	defer os.Remove(syso)
 
-	goBin, err := goTool()
-	if err != nil {
-		return fmt.Errorf("go not found: put the Go toolchain on PATH or set GNUI_GO (%w)", err)
-	}
 	o.Ldflags = strings.TrimSpace("-H windowsgui " + o.Ldflags)
-	cmd := exec.Command(goBin, buildArgs(c, out, o)...)
-	cmd.Dir = c.dir
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=windows", "GOARCH="+arch)
-	if outp, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("go build (windows/%s) failed:\n%s", arch, strings.TrimSpace(string(outp)))
-	}
-	return nil
+	return goBuild(c, "windows", arch, out, o)
 }
 
 // packageWindows builds, signs and zips the Windows executables:
