@@ -104,6 +104,12 @@ type PaletteRecipe struct {
 	// (KbdLook).
 	Hint   Tint
 	HintPt float32
+	// Query, when set, draws the query as a bare row, with no outline and no
+	// focus ring, QueryH tall over a hairline as wide as the panel: the field
+	// is the palette's one control and always has the focus, so a ring says
+	// nothing there. Its glass and text can take the results' columns.
+	Query  *SearchRecipe
+	QueryH float32
 }
 
 // PaletteLook is the palettes' recipe (Zap's and A3's Spotlight, HyperPedia's
@@ -213,7 +219,15 @@ func BeginPalette(k *base.Kit, label string, st *PaletteState, o PaletteOpts) (P
 
 	c.NextFieldCommander(&st.Nav, "")
 	k.NextWidth(ui.Pct(1))
-	sig := SearchField(k, display+"###palette field", &st.Query, o.Placeholder, FieldOpts{Size: theme.SizeLarge})
+	fo := FieldOpts{Size: theme.SizeLarge}
+	if rc.Query != nil {
+		fo.Variant, fo.NoRing, fo.Search = FieldBorderless, true, rc.Query
+		k.NextHeight(ui.Px(theme.Snap(k.Pt(rc.QueryH))))
+	}
+	sig := SearchField(k, display+"###palette field", &st.Query, o.Placeholder, fo)
+	if rc.Query != nil {
+		Separator(k, SeparatorOpts{})
+	}
 	if st.age <= 2 {
 		c.SetFocus(sig.Key)
 	}

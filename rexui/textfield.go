@@ -39,6 +39,11 @@ type FieldOpts struct {
 	// the buffer as ever; TextBuffer.Wipe zeroes it once used. Turning it off
 	// shows the text (a show-password toggle).
 	Secure bool
+	// Search is a search field's recipe in place of SearchLook.
+	Search *SearchRecipe
+	// NoRing leaves out the focus ring, where the field is the only control
+	// (a palette's query) or its container shows the focus.
+	NoRing bool
 }
 
 // FieldRecipe is the look of text and search fields (NSTextField and
@@ -106,6 +111,9 @@ func TextField(k *base.Kit, label string, buf *ui.TextBuffer, placeholder string
 func field(k *base.Kit, label string, buf *ui.TextBuffer, placeholder string, o FieldOpts, search bool) base.FieldSignal {
 	c, r := k.Context(), k.Theme()
 	rc, sr := &FieldLook, &SearchLook
+	if o.Search != nil {
+		sr = o.Search
+	}
 	s := &r.Sizes[o.Size%theme.NumSizes]
 	ti := k.BeginTextInput(label, theme.Snap(s.FieldHeight), base.HoverOff)
 	h := ti.H
@@ -169,7 +177,7 @@ func field(k *base.Kit, label string, buf *ui.TextBuffer, placeholder string, o 
 		}
 	}
 	if search {
-		searchDecor(k, &ti, buf, h, clearW, &res)
+		searchDecor(k, &ti, sr, buf, h, clearW, &res)
 	}
 	if buf.Len() == 0 && placeholder != "" && !k.Composing(res) {
 		pc := rc.Placeholder.RGBA(r)
@@ -187,7 +195,9 @@ func field(k *base.Kit, label string, buf *ui.TextBuffer, placeholder string, o 
 	if search { // AppKit rings a search field's frame as a capsule
 		ringR = h / 2
 	}
-	k.FocusRing(res.ID, ring, ringR)
+	if !o.NoRing {
+		k.FocusRing(res.ID, ring, ringR)
+	}
 	k.EndTextInput(&ti)
 	return res
 }
