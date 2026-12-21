@@ -43,11 +43,11 @@ type region struct {
 	Swapped uint64 `json:"swapped"`
 }
 
-// goArenas is where Go's heap arenas start or lie above: at
-// 0x140_0000_0000 without heap base randomisation, and at a random address
-// far above with it. Nothing else maps untagged memory that high; the
-// runtime's own structures are below.
-const goArenas = 1 << 40
+// goArenas is above the address space where macOS puts ordinary mappings.
+// Go's heap arenas are above it: at 0x140_0000_0000, or since Go randomises
+// the heap's base anywhere in 47 bits (below this once in 2,000 runs); the
+// runtime's own structures are ordinary mappings.
+const goArenas = 1 << 36
 
 // kindOf classifies a region; bin is the app's executable.
 func kindOf(r *region, bin string) int {
