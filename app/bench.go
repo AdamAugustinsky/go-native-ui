@@ -176,6 +176,7 @@ func (r *BenchReport) OwnAllocFailure() string {
 // frame. If the script ends before the measured frames are done, Frames is
 // what was measured.
 func RunBench(cfg Config, b Builder, o BenchOptions) (BenchReport, error) {
+	allocsite.Link() // here and not in the loop, which every app has: only a benchmark needs the memory profiler
 	if o.Warm <= 0 {
 		o.Warm = 120
 	}
@@ -294,7 +295,7 @@ func (b *benchRun) before(a *App) {
 		return
 	}
 	if !b.gcDone {
-		b.restore = allocsite.Enable()
+		b.restore = allocsite.EnableLinked()
 		b.s0.Take() // makes the storage, before the collection
 		b.s1.Take()
 		runtime.GC()

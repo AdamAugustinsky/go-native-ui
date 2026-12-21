@@ -81,6 +81,7 @@ type simWindow struct {
 
 // NewSim opens window zero. Further windows share its text system and GPU.
 func NewSim(cfg Config, w, h int, scale float32, b Builder, opts SimOptions) (s *Sim, err error) {
+	allocsite.Link()
 	if !simSize(w, h, scale) || b == nil {
 		return nil, errors.New("app: invalid simulation window")
 	}
@@ -460,7 +461,7 @@ func (s *Sim) CheckAllocations(on bool) {
 		s.unprofile = nil
 		return
 	}
-	s.unprofile = allocsite.Enable()
+	s.unprofile = allocsite.EnableLinked()
 	s.sites[0].Take()
 	s.sites[1].Take()
 	runtime.GC()

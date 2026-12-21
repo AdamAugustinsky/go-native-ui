@@ -46,6 +46,7 @@ import (
 	"runtime"
 
 	"gonativeui/gpu"
+	"gonativeui/internal/heaptrim"
 	"gonativeui/internal/sysinfo"
 	"gonativeui/menu"
 	"gonativeui/platform"
@@ -582,6 +583,13 @@ func (a *App) releaseRetired() {
 	a.retired = nil
 }
 
+// FitCollector fits Go's collector to an app with a window: the garbage
+// allowed between two collections is half the live heap, not all of it, and a
+// burst's memory goes back to the system once the app is quiet (GOGC in the
+// environment keeps the first from it). Run calls it; a program that measures
+// an app in an Offscreen calls it itself.
+func FitCollector() { heaptrim.Start() }
+
 // loop is the event loop of the app and all its windows (D30). See pacer for
 // the frame rules, which each window follows on its own: one pump waits on
 // all of them, each window's events are dispatched to it, and each draws
@@ -589,6 +597,9 @@ func (a *App) releaseRetired() {
 // object's pump (idleTurn).
 func (a *App) loop() error {
 	a.launch()
+	if a.bench == nil {
+		FitCollector() // a benchmark counts its own collections
+	}
 	defer a.inspectStart()() // the agent bridge, with GNUI_INSPECT set in a development build (bridge_dev.go)
 	for !a.done {
 		if err := a.loopTurn(); err != nil {
