@@ -240,22 +240,54 @@ func backdropPipelinesOf(fr *ffi.Frame, device, lib objc.ID, errOut *uintptr) (d
 	if vs == 0 || fd == 0 || fb == 0 {
 		return 0, 0, buildEntry
 	}
-	pipe := func(fs objc.ID) objc.ID {
-		pd := msg(fr, msg(fr, clsPipelineDesc, rsAlloc), rsInit)
-		defer msg(fr, pd, selRelease)
-		msg(fr, pd, rsSetVertexFn, uintptr(vs))
-		msg(fr, pd, rsSetFragFn, uintptr(fs))
-		ca := msg(fr, msg(fr, pd, rsColorAttach), rsObjectAt, 0)
-		msg(fr, ca, rsSetPixelFmt, mtlBGRA8Unorm)
-		*errOut = 0
-		return msg(fr, device, rsNewPipeline, uintptr(pd), uintptr(unsafe.Pointer(errOut)))
-	}
-	if down = pipe(fd); down == 0 {
+	if down = passPipeline(fr, device, vs, fd, mtlBGRA8Unorm, errOut); down == 0 {
 		return 0, 0, buildPipeline
 	}
-	if blur = pipe(fb); blur == 0 {
+	if blur = passPipeline(fr, device, vs, fb, mtlBGRA8Unorm, errOut); blur == 0 {
 		msg(fr, down, selRelease)
 		return 0, 0, buildPipeline
 	}
 	return down, blur, buildOK
+}
+
+// copyPipelines builds bd_down into R8, RG8 and RGBA8, the formats Stage
+// writes (copy_darwin.go), on device, on frame fr: owned; ok is false, and
+// nothing is kept, if one cannot be built.
+func copyPipelines(fr *ffi.Frame, device objc.ID, errOut *uintptr) (pipes [3]objc.ID, ok bool) {
+	lib := newLibrary(fr, device, "backdrop", backdropMSL, errOut)
+	if lib == 0 {
+		return pipes, false
+	}
+	defer msg(fr, lib, selRelease)
+	vs, fs := newFunction(fr, lib, "bd_vs"), newFunction(fr, lib, "bd_down")
+	for _, f := range []objc.ID{vs, fs} {
+		if f != 0 {
+			defer msg(fr, f, selRelease)
+		}
+	}
+	if vs == 0 || fs == 0 {
+		return pipes, false
+	}
+	for i, format := range [3]uintptr{mtlR8Unorm, mtlRG8Unorm, mtlRGBA8Unorm} {
+		if pipes[i] = passPipeline(fr, device, vs, fs, format, errOut); pipes[i] == 0 {
+			for _, p := range pipes[:i] {
+				msg(fr, p, selRelease)
+			}
+			return [3]objc.ID{}, false
+		}
+	}
+	return pipes, true
+}
+
+// passPipeline builds an unblended pipeline of vs and fs into format, on
+// frame fr (owned; 0 on failure, the NSError in *errOut).
+func passPipeline(fr *ffi.Frame, device, vs, fs objc.ID, format uintptr, errOut *uintptr) objc.ID {
+	pd := msg(fr, msg(fr, clsPipelineDesc, rsAlloc), rsInit)
+	defer msg(fr, pd, selRelease)
+	msg(fr, pd, rsSetVertexFn, uintptr(vs))
+	msg(fr, pd, rsSetFragFn, uintptr(fs))
+	ca := msg(fr, msg(fr, pd, rsColorAttach), rsObjectAt, 0)
+	msg(fr, ca, rsSetPixelFmt, format)
+	*errOut = 0
+	return msg(fr, device, rsNewPipeline, uintptr(pd), uintptr(unsafe.Pointer(errOut)))
 }

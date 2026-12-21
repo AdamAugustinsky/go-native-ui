@@ -185,6 +185,7 @@ func (r *Renderer) newPlane(format uintptr, w, h int) objc.ID {
 	F := objc.F
 	pool := F.Call0(objc.PoolPush)
 	d := objc.Send4(clsTexDesc, rsTexDesc, format, uintptr(w), uintptr(h), 0)
+	objc.Send1(d, rsSetUsage, 1|4) // ShaderRead | RenderTarget: Stage draws into it
 	tex := objc.Send1(r.device, rsNewTexture, uintptr(d))
 	F.Call1(objc.PoolPop, pool)
 	if tex == 0 {

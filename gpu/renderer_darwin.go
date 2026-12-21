@@ -36,6 +36,11 @@ const ringSlots = 3
 // stageFloor is the smallest staging buffer: glyph updates are small.
 const stageFloor = 64 << 10
 
+// stageAlign is the alignment of a staged block and of its rows, which the
+// GPU reads as a texture (copy_darwin.go). Every Apple silicon Mac asks for
+// 16 bytes; initCopies checks.
+const stageAlign = 16
+
 // stageCalmFrames is how many frames in a row a slot must stage at most a
 // quarter of its staging buffer before the buffer shrinks (each slot has
 // every third frame: about three seconds at 60 Hz).
@@ -74,7 +79,8 @@ var (
 	rsCopyTex      = objc.Sel("copyFromTexture:toTexture:")
 	rsWidth        = objc.Sel("width")
 	rsHeight       = objc.Sel("height")
-	rsCopyRegion   = objc.Sel("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:")
+	rsSetWidth     = objc.Sel("setWidth:")
+	rsSetHeight    = objc.Sel("setHeight:")
 	rsSetStore     = objc.Sel("setStoreAction:")
 	rsSetClear     = objc.Sel("setClearColor:")
 	rsSetTexture   = objc.Sel("setTexture:")
@@ -110,18 +116,13 @@ var (
 	clsRPD          objc.ID
 
 	// Globals handed to C by pointer (never stack memory, see package ffi).
-	nsErrorOut  uintptr    // NSError** out parameter
-	regionWords [6]uintptr // MTLRegion for arm64 (passed by reference)
-	viewportArg [2]float32 // vertex buffer 1
-	pinnedBytes *byte      // keeps an Upload source on the heap for the duration of the call
-	copySize    [3]uintptr // MTLSize and MTLOrigin of a staged copy, for arm64 (passed by reference)
-	copyOrigin  [3]uintptr
-	// MTLScissorRect of a partial frame's pass, and the MTLOrigin and
-	// MTLSize of a clear tile's copy (clearRects)
-	scissorWords [4]uintptr
-	tileSrc      [3]uintptr
-	tileSize     [3]uintptr
-	tileDst      [3]uintptr
+	nsErrorOut   uintptr    // NSError** out parameter
+	regionWords  [6]uintptr // MTLRegion for arm64 (passed by reference)
+	viewportArg  [2]float32 // vertex buffer 1
+	pinnedBytes  *byte      // keeps an Upload source on the heap for the duration of the call
+	copySize     [3]uintptr // MTLSize and MTLOrigin of a staged copy, for arm64 (passed by reference)
+	copyOrigin   [3]uintptr
+	scissorWords [4]uintptr // MTLScissorRect of a partial frame's pass or a staged copy's
 )
 
 func loadMetal() error {
@@ -222,6 +223,7 @@ type Renderer struct {
 	offW, offH        int
 	readback          []byte
 	bd                backdropKit
+	cp                copyKit
 	bindings          [3 + runTextures]objc.ID // stable memory for setFragmentTextures:withRange:
 	destroyed         bool
 
@@ -231,8 +233,8 @@ type Renderer struct {
 	texLog  textureLog
 	partial *Damage
 	sc      [4]uintptr // MTLScissorRect: x, y, width, height
-	// clear tiles a partial frame's damaged rectangles are reset from
-	// (clearRects), and the colour they hold
+	// the 1×1 tile a partial frame's damaged rectangles are reset from
+	// (fillClearTile), and the colour it holds
 	clearTile   objc.ID
 	clearTileRP objc.ID
 	clearOf     [4]float32
@@ -368,6 +370,7 @@ func (r *Renderer) newMTLTexture(kind TextureKind, w, h int) objc.ID {
 	F := objc.F
 	pool := F.Call0(objc.PoolPush)
 	d := objc.Send4(clsTexDesc, rsTexDesc, format, uintptr(w), uintptr(h), 0)
+	objc.Send1(d, rsSetUsage, 1|4) // ShaderRead | RenderTarget: Stage draws into it
 	tex := objc.Send1(r.device, rsNewTexture, uintptr(d))
 	F.Call1(objc.PoolPop, pool)
 	if tex == 0 {
@@ -611,14 +614,14 @@ func (r *Renderer) stage(t TextureID, plane uint8, x, y, w, h int, pixels []byte
 	}
 	s := &r.slots[r.next]
 	r.retire(s) // the slot's last frame and upload are done with its staging buffer (Encode waits for the same)
-	row := w * bpp
-	off := (s.stageLen + 15) &^ 15
+	row := (w*bpp + stageAlign - 1) &^ (stageAlign - 1)
+	off := (s.stageLen + stageAlign - 1) &^ (stageAlign - 1)
 	if off+row*h > s.stageCap {
 		r.growStage(s, off+row*h)
 	}
 	dst := unsafe.Slice((*byte)(unsafe.Add(s.stageMem, off)), row*h)
 	for y := 0; y < h; y++ {
-		copy(dst[y*row:(y+1)*row], pixels[y*stride:])
+		copy(dst[y*row:y*row+w*bpp], pixels[y*stride:])
 	}
 	s.stageLen = off + row*h
 	if cap(s.copies) == 0 {
@@ -674,7 +677,7 @@ func (r *Renderer) newStage(s *ringSlot, size int) {
 
 // flushStaged commits slot s's staged copies in a command buffer of their
 // own, ahead of the frame being encoded (the queue runs command buffers in
-// commit order, and Metal orders the blit's writes after the reads of the
+// commit order, and Metal orders the copies' writes after the reads of the
 // frames committed before it).
 func (r *Renderer) flushStaged(s *ringSlot) {
 	if len(s.copies) == 0 {
@@ -683,16 +686,31 @@ func (r *Renderer) flushStaged(s *ringSlot) {
 	F := objc.F
 	pool := F.Call0(objc.PoolPush)
 	ucb := objc.Retain(objc.Send(r.queue, rsCommandBuf))
-	blit := objc.Send(ucb, rsBlitEncoder)
-	for _, c := range s.copies {
+	draws := r.initCopies() && r.cp.align == stageAlign
+	enc, into := objc.ID(0), objc.ID(0) // the open pass and its texture
+	blit := objc.ID(0)                  // the encoder without the pipelines
+	for i := range s.copies {
+		c := &s.copies[i]
 		k, ok := r.ids.lookup(c.tex)
 		if !ok {
 			continue // freed since it was staged
 		}
-		r.use(s, k) // an Upload into it waits for this blit
-		dst := r.textures[k]
-		if c.plane > 0 {
-			dst = r.xtex[k].planes[c.plane-1]
+		r.use(s, k) // an Upload into it waits for this copy
+		dst, dw, dh := r.textures[k], r.texW[k], r.texH[k]
+		if x := &r.xtex[k]; r.kinds[k] == texYUV {
+			dw, dh = int(x.w), int(x.h)
+			if c.plane > 0 {
+				dst = x.planes[c.plane-1]
+				dw, dh = chromaSize(dw, dh)
+			}
+		}
+		if draws {
+			enc = r.drawStaged(ucb, enc, into, s, c, dst, dw, dh)
+			into = dst
+			continue
+		}
+		if blit == 0 {
+			blit = objc.Send(ucb, rsBlitEncoder)
 		}
 		F.Reset().Arg(uintptr(blit)).Arg(uintptr(rsCopyBufTex)).Arg(uintptr(s.stage)).Arg(uintptr(c.off)).
 			Arg(uintptr(c.bpr)).Arg(uintptr(c.bpr * c.h))
@@ -701,7 +719,13 @@ func (r *Renderer) flushStaged(s *ringSlot) {
 		F.Arg(uintptr(unsafe.Pointer(&copySize))).Arg(uintptr(dst)).Arg(0).Arg(0).
 			Arg(uintptr(unsafe.Pointer(&copyOrigin))).Call(objc.MsgSend)
 	}
-	objc.Send(blit, rsEndEncoding)
+	if enc != 0 {
+		objc.Send(enc, rsEndEncoding)
+		objc.Send1(r.cp.color0, rsSetTexture, 0)
+	}
+	if blit != 0 {
+		objc.Send(blit, rsEndEncoding)
+	}
 	objc.Send(ucb, rsCommit)
 	F.Call1(objc.PoolPop, pool)
 	s.ucb = ucb
@@ -888,7 +912,7 @@ func (r *Renderer) Encode(cmdBuf, target uintptr, width, height int, clear [4]fl
 // the frame's quads, already in slot s, inside r.sc when a partial frame
 // sets it.
 func (r *Renderer) encodeRun(cmdBuf, target uintptr, width, height int, list *DrawList, quads, inst []Quad, s *ringSlot, blur bool, pre int) {
-	enc := r.beginPass(cmdBuf, r.rpd, s, r.textures[0])
+	enc := r.beginPass(cmdBuf, r.rpd, s, r.textures[0], r.partial != nil)
 
 	// Shape quads join the open run. Plain textures share a small table;
 	// only table overflow, YUV conversion changes and backdrops end a run.
@@ -918,7 +942,7 @@ nextQuad:
 				// which the GPU reads after all of them are encoded)
 				objc.Send(enc, rsEndEncoding)
 				objc.Send1(r.bd.loadCol0, rsSetTexture, target)
-				enc = r.beginPass(cmdBuf, r.bd.load, s, r.bd.tex[0])
+				enc = r.beginPass(cmdBuf, r.bd.load, s, r.bd.tex[0], false)
 				bound, yuv = 0, false
 				ntex = 0
 				objc.Send2(enc, rsSetFTexture, uintptr(r.textures[0]), 0)
@@ -929,7 +953,7 @@ nextQuad:
 			b := list.Backdrops[q.Tex]
 			r.encodeBackdrop(objc.ID(cmdBuf), target, width, height, q, &b, &inst[i])
 			objc.Send1(r.bd.loadCol0, rsSetTexture, target)
-			enc = r.beginPass(cmdBuf, r.bd.load, s, r.bd.tex[0])
+			enc = r.beginPass(cmdBuf, r.bd.load, s, r.bd.tex[0], false)
 			r.draw(enc, i, 1)
 			bound, yuv = 0, false
 			ntex = 0
@@ -984,12 +1008,17 @@ func (r *Renderer) scissorMeets(q *Quad, width, height int) bool {
 }
 
 // beginPass begins an encoder of the main pass with descriptor rpd (its
-// target set) and binds the quad pipeline and slot s's instances.
-func (r *Renderer) beginPass(cmdBuf uintptr, rpd objc.ID, s *ringSlot, texture objc.ID) objc.ID {
+// target set) and binds the quad pipeline and slot s's instances. reset
+// first sets a partial frame's rectangle (the scissor) to the clear colour.
+func (r *Renderer) beginPass(cmdBuf uintptr, rpd objc.ID, s *ringSlot, texture objc.ID, reset bool) objc.ID {
 	enc := objc.Send1(objc.ID(cmdBuf), rsEncoder, uintptr(rpd))
 	if r.sc[2] > 0 {
 		scissorWords = r.sc
 		objc.Send1(enc, rsSetScissor, uintptr(unsafe.Pointer(&scissorWords)))
+	}
+	if reset {
+		w, h := int(viewportArg[0]), int(viewportArg[1])
+		r.drawCopy(enc, r.bd.down, r.clearTile, 1, 1, 0, 0, 1, 1, w, h)
 	}
 	objc.Send1(enc, rsSetPipeline, uintptr(r.pipeline))
 	objc.Send3(enc, rsSetVBuffer, uintptr(s.buf), 0, 0)
@@ -1161,6 +1190,8 @@ func (r *Renderer) rebuild(device, queue uintptr) error {
 	clear(r.lastUse)
 	r.destroyBackdrops()
 	r.bd = backdropKit{}
+	r.destroyCopies()
+	r.destroyClearTile()
 	for _, o := range []objc.ID{r.offscreen, r.pipeline, r.sampler, r.rpd, r.empty} {
 		if o != 0 {
 			objc.Release(o)
@@ -1236,11 +1267,7 @@ func (r *Renderer) Destroy() {
 		r.waker = 0
 	}
 	r.destroyExternal()
-	if r.clearTile != 0 {
-		objc.Release(r.clearTile)
-		objc.Release(r.clearTileRP)
-		r.clearTile, r.clearTileRP = 0, 0
-	}
+	r.destroyClearTile()
 	for _, t := range r.textures {
 		if t != 0 {
 			objc.Release(t)
@@ -1250,6 +1277,7 @@ func (r *Renderer) Destroy() {
 		objc.Release(x.tex)
 	}
 	r.destroyBackdrops()
+	r.destroyCopies()
 	r.textures, r.retiring, r.ids = nil, nil, texTable{} // ids freed after Destroy resolve to nothing
 	for _, o := range []objc.ID{r.offscreen, r.pipeline, r.sampler, r.rpd, r.empty} {
 		if o != 0 {
@@ -1285,16 +1313,17 @@ func (r *Renderer) TextureWrites(since uint64, dst []TextureWrite) ([]TextureWri
 // only where the frame's Damage says it changed, and copies it whole to the
 // window's drawable, whose contents Metal does not keep from frame to frame.
 
-// clearTileSize is the side of the tile a partial frame's damaged
-// rectangles are reset from.
-const clearTileSize = 256
-
 // NewBackBuffer makes a w×h back buffer for EncodeDamaged (a private BGRA8
 // render target the backdrops can read): about 4 bytes a pixel of GPU
-// memory, 27 MB at 3360×2040. ReleaseBackBuffer frees it.
+// memory, 27 MB at 3360×2040. ReleaseBackBuffer frees it. It returns 0 if
+// there is none (the pipelines that copy it cannot be built): draw whole
+// frames.
 func (r *Renderer) NewBackBuffer(w, h int) uintptr {
 	pool := objc.F.Call0(objc.PoolPush)
 	defer objc.F.Call1(objc.PoolPop, pool)
+	if !r.initBackdrops() {
+		return 0
+	}
 	d := objc.Send4(clsTexDesc, rsTexDesc, mtlBGRA8Unorm, uintptr(w), uintptr(h), 0)
 	objc.Send1(d, rsSetUsage, 1|4) // ShaderRead | RenderTarget
 	objc.Send1(d, rsSetStorage, 2) // Private
@@ -1323,16 +1352,14 @@ func (r *Renderer) EncodeDamaged(cmdBuf, target, back uintptr, width, height int
 		r.Encode(cmdBuf, back, width, height, clear, list)
 	} else {
 		if d.N > 0 {
-			r.clearRects(cmdBuf, back, clear, d)
+			r.fillClearTile(cmdBuf, clear)
 		}
 		r.partial = d
 		r.Encode(cmdBuf, back, width, height, clear, list)
 		r.partial = nil
 	}
 	if target != 0 && target != back {
-		blit := objc.Send(objc.ID(cmdBuf), rsBlitEncoder)
-		objc.Send2(blit, rsCopyTex, back, target)
-		objc.Send(blit, rsEndEncoding)
+		r.copyTarget(objc.ID(cmdBuf), back, target, width, height)
 	}
 }
 
@@ -1367,14 +1394,14 @@ func (r *Renderer) CheckBackBuffer(back uintptr, width, height int, clear [4]flo
 	return 0, 0, true
 }
 
-// clearRects resets d's rectangles of back to clear, from a tile that
-// Metal's own clear filled, so they hold exactly what a whole frame's
-// LoadActionClear writes (a colour with alpha 0 included, which no blended
-// quad could write).
-func (r *Renderer) clearRects(cmdBuf, back uintptr, clear [4]float32, d *Damage) {
+// fillClearTile makes the clear tile hold clear, written by Metal's own
+// clear, so that a rectangle reset from it (beginPass) holds exactly what a
+// whole frame's LoadActionClear writes (a colour with alpha 0 included,
+// which no blended quad could write).
+func (r *Renderer) fillClearTile(cmdBuf uintptr, clear [4]float32) {
 	if r.clearTile == 0 {
-		t := objc.Send4(clsTexDesc, rsTexDesc, mtlBGRA8Unorm, clearTileSize, clearTileSize, 0)
-		objc.Send1(t, rsSetUsage, 4)   // RenderTarget
+		t := objc.Send4(clsTexDesc, rsTexDesc, mtlBGRA8Unorm, 1, 1, 0)
+		objc.Send1(t, rsSetUsage, 1|4) // ShaderRead | RenderTarget
 		objc.Send1(t, rsSetStorage, 2) // Private
 		r.clearTile = objc.Send1(r.device, rsNewTexture, uintptr(t))
 		r.clearTileRP = objc.Retain(objc.Send(clsRPD, rsRPD))
@@ -1384,26 +1411,21 @@ func (r *Renderer) clearRects(cmdBuf, back uintptr, clear [4]float32, d *Damage)
 		objc.Send1(c0, rsSetStore, 1) // Store
 		r.clearOK = false
 	}
-	if !r.clearOK || r.clearOf != clear {
-		c0 := objc.Send1(objc.Send(r.clearTileRP, rsColorAttach), rsObjectAt, 0)
-		objc.F.Reset().Arg(uintptr(c0)).Arg(uintptr(rsSetClear)).
-			ArgRect(float64(clear[0]), float64(clear[1]), float64(clear[2]), float64(clear[3])).Call(objc.MsgSend)
-		enc := objc.Send1(objc.ID(cmdBuf), rsEncoder, uintptr(r.clearTileRP))
-		objc.Send(enc, rsEndEncoding)
-		r.clearOf, r.clearOK = clear, true
+	if r.clearOK && r.clearOf == clear {
+		return
 	}
-	blit := objc.Send(objc.ID(cmdBuf), rsBlitEncoder)
-	for _, rc := range d.Rects[:d.N] {
-		for y := rc[1]; y < rc[3]; y += clearTileSize {
-			for x := rc[0]; x < rc[2]; x += clearTileSize {
-				tileSrc = [3]uintptr{0, 0, 0}
-				tileSize = [3]uintptr{uintptr(min(clearTileSize, rc[2]-x)), uintptr(min(clearTileSize, rc[3]-y)), 1}
-				tileDst = [3]uintptr{uintptr(x), uintptr(y), 0}
-				objc.F.Reset().Arg(uintptr(blit)).Arg(uintptr(rsCopyRegion)).Arg(uintptr(r.clearTile)).Arg(0).Arg(0).
-					Arg(uintptr(unsafe.Pointer(&tileSrc))).Arg(uintptr(unsafe.Pointer(&tileSize))).
-					Arg(back).Arg(0).Arg(0).Arg(uintptr(unsafe.Pointer(&tileDst))).Call(objc.MsgSend)
-			}
-		}
+	c0 := objc.Send1(objc.Send(r.clearTileRP, rsColorAttach), rsObjectAt, 0)
+	objc.F.Reset().Arg(uintptr(c0)).Arg(uintptr(rsSetClear)).
+		ArgRect(float64(clear[0]), float64(clear[1]), float64(clear[2]), float64(clear[3])).Call(objc.MsgSend)
+	enc := objc.Send1(objc.ID(cmdBuf), rsEncoder, uintptr(r.clearTileRP))
+	objc.Send(enc, rsEndEncoding)
+	r.clearOf, r.clearOK = clear, true
+}
+
+func (r *Renderer) destroyClearTile() {
+	if r.clearTile != 0 {
+		objc.Release(r.clearTile)
+		objc.Release(r.clearTileRP)
+		r.clearTile, r.clearTileRP, r.clearOK = 0, 0, false
 	}
-	objc.Send(blit, rsEndEncoding)
 }
