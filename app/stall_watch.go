@@ -29,10 +29,17 @@ type stallWatch struct {
 	present  atomic.Int64 // platform.Now of the last frame presented
 
 	frames    chan StallReport // StallFrames from the loop (never blocks it)
-	resumed   chan time.Duration
+	resumed   chan stallEnd
 	stop      chan struct{}
-	lastFile  string // the watchdog's last report, for the resumed line
+	frameFile string // the watchdog's last StallFrames report, for its resumed line
 	lastSampl time.Time
+}
+
+// stallEnd is a reported stall that is over: its report ("" for the last
+// StallFrames one) and how long it lasted.
+type stallEnd struct {
+	path string
+	d    time.Duration
 }
 
 func newStallWatch(o StallWatch, id string) *stallWatch {
@@ -47,7 +54,7 @@ func newStallWatch(o StallWatch, id string) *stallWatch {
 		dir, _ = paths.Logs(id)
 	}
 	s := &stallWatch{o: o, after: int64(o.After), dir: dir,
-		frames: make(chan StallReport, 1), resumed: make(chan time.Duration, 1), stop: make(chan struct{})}
+		frames: make(chan StallReport, 1), resumed: make(chan stallEnd, 1), stop: make(chan struct{})}
 	now := platform.Now()
 	s.since.Store(now)
 	s.present.Store(now)
@@ -93,24 +100,25 @@ func (s *stallWatch) run() {
 		case <-s.stop:
 			return
 		case r := <-s.frames:
-			s.write(r)
-		case d := <-s.resumed:
-			s.appendResumed(d)
+			s.frameFile = s.write(r)
+		case e := <-s.resumed:
+			s.appendResumed(e)
 		case <-t.C:
 			p, since := s.phase.Load(), s.since.Load()
 			now := platform.Now()
 			if since != reported && phaseStalled(p, since, s.deadline.Load(), s.present.Load(), now, s.after) {
 				reported = since
-				s.write(StallReport{Kind: StallPhase, Phase: loopPhaseNames[p], For: time.Duration(now - since)})
-				go s.waitPhase(p, since)
+				path := s.write(StallReport{Kind: StallPhase, Phase: loopPhaseNames[p], For: time.Duration(now - since)})
+				go s.waitPhase(p, since, path)
 			}
 		}
 	}
 }
 
-// waitPhase reports how long the stuck phase lasted once the main thread
-// leaves it.
-func (s *stallWatch) waitPhase(p uint32, since int64) {
+// waitPhase reports how long the stuck phase of the report at path lasted once
+// the main thread leaves it. The next phase can stall and be reported before
+// that, so the end names its report.
+func (s *stallWatch) waitPhase(p uint32, since int64, path string) {
 	for {
 		select {
 		case <-s.stop:
@@ -119,8 +127,8 @@ func (s *stallWatch) waitPhase(p uint32, since int64) {
 		}
 		if s.phase.Load() != p || s.since.Load() != since {
 			select {
-			case s.resumed <- time.Duration(platform.Now() - since):
-			default:
+			case s.resumed <- stallEnd{path, time.Duration(platform.Now() - since)}:
+			case <-s.stop:
 			}
 			return
 		}
@@ -139,12 +147,14 @@ func (s *stallWatch) reportFrames(r StallReport) {
 // reportResumed says a reported StallFrames stall ended after d (main thread).
 func (s *stallWatch) reportResumed(d time.Duration) {
 	select {
-	case s.resumed <- d:
+	case s.resumed <- stallEnd{d: d}:
 	default:
 	}
 }
 
-func (s *stallWatch) write(r StallReport) {
+// write writes the report and hands it to the app; it returns its file ("" when
+// none was written).
+func (s *stallWatch) write(r StallReport) string {
 	if s.dir != "" && os.MkdirAll(s.dir, 0o755) == nil {
 		stamp := time.Now().Format("20060102-150405.000")
 		path := filepath.Join(s.dir, "stall-"+stamp+".log")
@@ -157,7 +167,7 @@ func (s *stallWatch) write(r StallReport) {
 		b.WriteString("\ngoroutines:\n")
 		b.Write(stacks())
 		if os.WriteFile(path, []byte(b.String()), 0o644) == nil {
-			r.Path, s.lastFile = path, path
+			r.Path = path
 			if time.Since(s.lastSampl) >= time.Minute {
 				s.lastSampl = time.Now()
 				go nativeSample(strings.TrimSuffix(path, ".log") + "-sample.txt")
@@ -168,17 +178,21 @@ func (s *stallWatch) write(r StallReport) {
 	if s.o.Report != nil {
 		s.o.Report(r)
 	}
+	return r.Path
 }
 
-func (s *stallWatch) appendResumed(d time.Duration) {
-	if s.lastFile == "" {
+func (s *stallWatch) appendResumed(e stallEnd) {
+	if e.path == "" {
+		e.path = s.frameFile
+	}
+	if e.path == "" {
 		return
 	}
-	f, err := os.OpenFile(s.lastFile, os.O_APPEND|os.O_WRONLY, 0)
+	f, err := os.OpenFile(e.path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		return
 	}
-	f.WriteString("\nresumed after " + strconv.FormatFloat(d.Seconds(), 'f', 1, 64) + "s\n")
+	f.WriteString("\nresumed after " + strconv.FormatFloat(e.d.Seconds(), 'f', 1, 64) + "s\n")
 	f.Close()
 }
 
