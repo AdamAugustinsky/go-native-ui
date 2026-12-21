@@ -38,7 +38,7 @@ var components = map[string][]string{
 	"segmented":   {"segmented.go", "overlay.go"},
 	"textfield":   {"textfield.go", "searchfield.go"},
 	"searchfield": {"searchfield.go", "textfield.go"},
-	"select":      {"select.go", "button.go"},
+	"select":      {"select.go", "button.go", "tooltip.go", "overlay.go"},
 	"separator":   {"separator.go"},
 	"form":        {"form.go", "card.go", "text.go"},
 	"dialog":      {"dialog.go", "button.go", "text.go", "scrolledge.go", "glyph.go", "overlay.go"},
