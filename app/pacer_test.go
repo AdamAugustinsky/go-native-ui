@@ -146,6 +146,31 @@ func TestPacerSilenceFallsBackToUnpaced(t *testing.T) {
 
 // After a draw that asked for no new frame (the OS modal loop's handler), the
 // next owed repaint asks for one instead of waiting on a slot nobody armed.
+// Off the screen nothing paces an app that asks for every frame: its hidden
+// window draws every hiddenNs, wakes (a worker's results) included, and at
+// once when it shows.
+func TestPacerHiddenUnpacedRests(t *testing.T) {
+	p := newPacer()
+	p.paced = false
+	p.hide(true)
+	drawn := 0
+	for now := int64(1e9); now < 2e9; now += 1e6 {
+		p.invalidate()
+		if draw, _ := p.poll(now); draw {
+			drawn++
+			p.drawn(true)
+			p.restHidden(now)
+		}
+	}
+	if want := int(1e9 / hiddenNs); drawn < want-1 || drawn > want+1 {
+		t.Fatalf("%d frames in a hidden second, want %d", drawn, want)
+	}
+	p.hide(false)
+	if d := p.timeout(2e9); d != 0 {
+		t.Fatalf("shown, the loop waits %d ns", d)
+	}
+}
+
 func TestPacerRequestsWhenNoneIsOutstanding(t *testing.T) {
 	p := newPacer()
 	p.poll(0)

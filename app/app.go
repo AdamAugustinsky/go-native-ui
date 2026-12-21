@@ -919,6 +919,7 @@ func (a *App) present(inHandler bool, passes int) bool {
 		a.consecFails, a.lastDrawT = 0, now
 		a.drewFrame(now)
 		a.p.drawn(a.more)
+		a.p.restHidden(now)
 		if bn := a.bench; bn != nil {
 			bn.after(a)
 		} else if r := a.root; r != nil && r != a && r.bench != nil && r.bench.measuring {

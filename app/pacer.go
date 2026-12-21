@@ -33,6 +33,10 @@ package app
 //     draw (some report covered while they draw, an asleep display) draws
 //     on, and its Build sees Input.Hidden. What is owed stays owed, and the
 //     first frame after the window shows draws it.
+//   - A hidden window that draws unpaced draws every hiddenNs at most
+//     (restHidden): off the screen a present completes at once, so nothing
+//     else holds back an app that keeps asking for frames (measured: 400 a
+//     second, unseen).
 type pacer struct {
 	hidden      bool // the window is hidden (hide)
 	parked      bool // hidden, and an attempt found no frame: wait for an event
@@ -45,8 +49,9 @@ type pacer struct {
 }
 
 const (
-	silenceNs = int64(1e9)  // a requested frame this late means the frame source is silent
-	retryNs   = int64(50e6) // unpaced backoff after a draw attempt that found no frame
+	silenceNs = int64(1e9)   // a requested frame this late means the frame source is silent
+	retryNs   = int64(50e6)  // unpaced backoff after a draw attempt that found no frame
+	hiddenNs  = int64(100e6) // between the unpaced frames of a hidden window
 )
 
 // newPacer returns the state before the first frame: a frame is owed and a
@@ -135,6 +140,14 @@ func (p *pacer) drawn(more bool) {
 	p.needDraw = more
 	p.frameReady = !p.paced
 	p.retryAt = 0
+}
+
+// restHidden follows drawn, at now: a hidden window with no frame source to
+// pace it waits hiddenNs before its next frame. Showing it ends the wait.
+func (p *pacer) restHidden(now int64) {
+	if p.hidden && !p.paced {
+		p.retryAt = now + hiddenNs
+	}
 }
 
 // failed records a draw attempt that found no frame to draw into. The
