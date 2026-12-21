@@ -86,6 +86,7 @@ type StatusError struct {
 	Status int32  // OSStatus on macOS
 }
 
+// Error names the call that failed and the status it gave.
 func (e *StatusError) Error() string {
 	return fmt.Sprintf("systemaudio: %s failed (status %d)", e.Op, e.Status)
 }

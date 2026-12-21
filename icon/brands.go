@@ -23,10 +23,13 @@ func ClaudeCode(pt float32) Spec { return Spec{brand: &claudeCodeMark, Pt: pt} }
 // The mark takes the tint passed to Atlas.Prepare.
 func Codex(pt float32) Spec { return Spec{brand: &codexMark, Pt: pt} }
 
-// AccountStack and VideoStack show a portrait or video in front of a
-// stack of other items. Like Lucide symbols they use a 24-unit grid.
+// AccountStack returns a portrait in front of a stack of others, in a square of
+// pt points. Like Lucide's icons it is drawn on a 24-unit grid.
 func AccountStack(pt float32) Spec { return Spec{brand: &accountStack, Pt: pt} }
-func VideoStack(pt float32) Spec   { return Spec{brand: &videoStack, Pt: pt} }
+
+// VideoStack returns a video in front of a stack of others, drawn as
+// AccountStack is.
+func VideoStack(pt float32) Spec { return Spec{brand: &videoStack, Pt: pt} }
 
 func stackMark(video bool) brandMark {
 	var m brandMark

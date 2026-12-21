@@ -82,11 +82,13 @@ type FlatCardRecipe struct {
 	Near, Far CardShadow
 }
 
-// CardShadow is one shadow: Y points down, Blur points wide (a stylesheet's
-// blur radius).
+// CardShadow is one shadow of a flat card.
 type CardShadow struct {
+	// Y is how far down it falls and Blur how wide it spreads, in points (a
+	// stylesheet's offset and blur radius).
 	Y, Blur float32
-	Color   Tint
+	// Color is its colour.
+	Color Tint
 }
 
 func (s CardShadow) ui(k *base.Kit) ui.Shadow {

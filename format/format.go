@@ -225,9 +225,10 @@ func Date(t time.Time) string { return t.Format(loc().Date) }
 func DateTime(t time.Time) string { return t.Format(loc().DateTime) }
 
 // Day is a calendar day, independent of the length of the day in a local
-// time zone. Undated is the group for rows with no timestamp.
+// time zone.
 type Day int64
 
+// Undated is the day of what has no timestamp.
 const Undated Day = -1 << 62
 
 // DayAt uses t's own location. The zero time denotes an absent timestamp.
