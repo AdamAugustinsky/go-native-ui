@@ -246,6 +246,7 @@ type ListNav struct {
 	focused bool
 	ta      TypeAhead
 	sig     NavSignal
+	win     navWindow // listwindow.go
 }
 
 // navGeo is where a row was laid out in its view's content, its name and
@@ -256,6 +257,9 @@ type navGeo struct {
 	n        uint16
 	skip     bool // built with Skip: not selectable
 	frame    uint32
+	named    uint32 // the frame off and n are of
+	id       ui.ID  // the row's box, as of frame
+	room     navRoom
 }
 
 // NavSignal is what a ListNav's frame did.
@@ -459,6 +463,7 @@ func (n *ListNav) Begin(k *Kit, rows int, view ui.ID, focused bool) {
 	c := k.c
 	n.rows, n.view, n.focused = rows, view, focused
 	n.cur = c.Frame()
+	n.win.on, n.win.col = false, 0
 	if cap(n.geo) < rows {
 		n.geo = append(n.geo[:cap(n.geo)], make([]navGeo, rows-cap(n.geo))...)
 	}
@@ -530,16 +535,19 @@ func (n *ListNav) row(k *Kit, r int, id ui.ID, name []byte, skip bool) {
 		return
 	}
 	c := k.c
-	if n.named != n.cur {
-		n.named, n.names = n.cur, n.names[:0]
-	}
 	g := &n.geo[r]
-	g.off, g.n, g.skip = uint32(len(n.names)), uint16(min(len(name), 0xFFFF)), skip
-	n.names = append(n.names, name[:g.n]...)
+	g.id, g.skip, g.room.noted = id, skip, n.cur
+	n.name(g, name)
 	rr := c.Rect(id)
 	switch {
+	case n.win.open == r+1 && n.win.known(g):
+		n.place(g)
 	case n.view == 0:
 		g.top, g.bot, g.frame = rr[1], rr[3], n.cur
+	case rr[3] > rr[1] && n.viewH(c) > 0 && n.win.col != 0:
+		y, _ := c.Span(n.win.col, ui.AxisY) // of the same layout as the row, however far this frame scrolls
+		top, bot := c.Span(id, ui.AxisY)
+		g.top, g.bot, g.frame = top-y, bot-y, n.cur
 	case rr[3] > rr[1] && n.viewH(c) > 0:
 		vr := c.Rect(n.view)
 		_, sy := c.Scroll(n.view)
@@ -551,6 +559,27 @@ func (n *ListNav) row(k *Kit, r int, id ui.ID, name []byte, skip bool) {
 		// yet would scroll a row that shows to its top)
 		g.frame = 0
 	}
+	n.show(c, r, g)
+}
+
+// turnNames starts the frame's names; the last frame's stay in win.names for
+// the rows Shown leaves out.
+func (n *ListNav) turnNames() {
+	if n.named != n.cur {
+		n.named = n.cur
+		n.names, n.win.names = n.win.names[:0], n.names
+	}
+}
+
+// name stores row g's name among this frame's.
+func (n *ListNav) name(g *navGeo, name []byte) {
+	n.turnNames()
+	g.off, g.n, g.named = uint32(len(n.names)), uint16(min(len(name), 0xFFFF)), n.cur
+	n.names = append(n.names, name[:g.n]...)
+}
+
+// show brings row r into view if it is the selected one and is to be.
+func (n *ListNav) show(c *ui.Context, r int, g *navGeo) {
 	if n.reveal && r == n.Sel && n.view != 0 && g.frame != 0 {
 		n.reveal = false
 		c.ScrollIntoView(n.view, [4]float32{0, g.top, 1, g.bot})
@@ -571,6 +600,7 @@ func (n *ListNav) Hover(k *Kit, r int, sig ui.Signal) {
 // End ends the frame and returns what it did. A selected row that was not yet
 // laid out is brought into view in the next frames.
 func (n *ListNav) End(k *Kit) NavSignal {
+	n.EndRows(k)
 	n.done = n.cur
 	if n.Sel >= 0 && n.Sel < n.rows && !n.ok(n.Sel) { // a header built where the selection was: the nearest row
 		n.Sel, n.reveal, n.tries = navStay(n.Sel, n.rows, n.okf()), true, 0
