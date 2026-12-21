@@ -80,7 +80,7 @@ func (a *App) encodeFrame() bool {
 	if !complete {
 		d.tr.Reset()
 	}
-	if d.direct(d.tr.Frame(&a.list, f.W, f.H, a.cfg.Clear, epoch, d.writes)) {
+	if d.direct(d.tr.Diff(&a.list, f.W, f.H, a.cfg.Clear, epoch, d.writes)) {
 		a.R.Encode(f.CmdBuf, f.Target, f.W, f.H, a.cfg.Clear, &a.list)
 		if d.run++; d.run >= restAfterDirect {
 			a.restDamage() // a scroll or an animation of the whole window: nothing reads it
@@ -122,6 +122,11 @@ func (a *App) restDamage() {
 		d.rests = true
 	}
 }
+
+// keepList hands the last frame's draw list to the tracker, which compares
+// the next one with it, and takes the buffers of the list before: before the
+// list is built again.
+func (a *App) keepList() { a.dmg.tr.Keep(&a.list) }
 
 // direct bypasses the full-window copy during a run of full frames. The
 // tracker follows the displayed list, so the first partial update after

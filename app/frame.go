@@ -24,6 +24,7 @@ func (a *App) build(w, h int, dt float32) {
 	if a.dbg != nil {
 		a.debugBuild()
 	}
+	a.keepList() // to the damage tracker: the list is built again
 	a.UI.End(&a.list)
 	a.ax.building = false
 	if a.dbg != nil {

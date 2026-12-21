@@ -83,22 +83,37 @@ type DamageTracker struct {
 	ok      bool
 	prev    []Quad
 	prevBds []Backdrop
+	owed    bool // Diff without its Keep: prev is not the last frame's list
 
 	// scratch
-	ents   []damageEnt
+	tab    []damageSlot
+	at     []int32 // each of cur's middle quads' slot
 	anchor []damagePair
 	lisIdx []int32
 	lisPre []int32
 	oldOK  []bool
 	newOK  []bool
 	raw    [][4]int32
+	last   int // the rectangle of raw that add used last
 	regs   [][4]int32
 }
 
-type damageEnt struct {
-	h    uint64
-	side int8 // 0 old, 1 new
-	i    int32
+// damageSlot is a quad's place in matchMiddle's hash table: the hash, and
+// one more than the index of the old and of the new quad that has it (0:
+// none, -1: more than one).
+type damageSlot struct {
+	h    uint32
+	o, n int32
+}
+
+// tableSize is the size of matchMiddle's table for n quads: a power of two
+// at least a half more than them.
+func tableSize(n int) int {
+	size := 8
+	for size < n+n/2 {
+		size *= 2
+	}
+	return size
 }
 
 type damagePair struct{ o, n int32 }
@@ -112,6 +127,21 @@ func (t *DamageTracker) Reset() { t.ok = false }
 // device), with the texture writes made since the previous frame; and
 // keeps l for the next.
 func (t *DamageTracker) Frame(l *DrawList, w, h int, clear [4]float32, epoch uint32, writes []TextureWrite) Damage {
+	d := t.Diff(l, w, h, clear, epoch, writes)
+	t.prev = append(t.prev[:0], l.Quads...)
+	t.prevBds = append(t.prevBds[:0], l.Backdrops...)
+	t.owed = false
+	return d
+}
+
+// Diff is Frame without the copy of l: call Keep with l, once it is drawn
+// and before it is built again, for the next frame to be compared with it.
+// If that is missed, the next frame is Full.
+func (t *DamageTracker) Diff(l *DrawList, w, h int, clear [4]float32, epoch uint32, writes []TextureWrite) Damage {
+	if t.owed {
+		t.ok = false
+	}
+	t.owed = true
 	key := damageKey{w, h, clear, epoch}
 	var d Damage
 	if !t.ok || key != t.key {
@@ -120,9 +150,19 @@ func (t *DamageTracker) Frame(l *DrawList, w, h int, clear [4]float32, epoch uin
 		d = t.diff(l, w, h, writes)
 	}
 	t.key, t.ok = key, true
-	t.prev = append(t.prev[:0], l.Quads...)
-	t.prevBds = append(t.prevBds[:0], l.Backdrops...)
 	return d
+}
+
+// Keep takes the contents of l, the list of the last Diff, and leaves l
+// empty with the buffers of the frame before it. Without a Diff since the
+// last Keep it does nothing.
+func (t *DamageTracker) Keep(l *DrawList) {
+	if !t.owed {
+		return
+	}
+	t.owed = false
+	t.prev, l.Quads = l.Quads, t.prev[:0]
+	t.prevBds, l.Backdrops = l.Backdrops, t.prevBds[:0]
 }
 
 func (t *DamageTracker) diff(l *DrawList, w, h int, writes []TextureWrite) Damage {
@@ -131,26 +171,33 @@ func (t *DamageTracker) diff(l *DrawList, w, h int, writes []TextureWrite) Damag
 	t.raw = t.raw[:0]
 	t.oldOK = grow(t.oldOK, len(old))
 	t.newOK = grow(t.newOK, len(cur))
-	// matchMiddle's scratch at its bound for these lists (an entry per quad
-	// of either, an anchor per quad of cur at most), so that it grows only
-	// when the lists do and not as more of their quads differ.
-	t.ents = slices.Grow(t.ents[:0], len(old)+len(cur))
+	// matchMiddle's scratch at its bound for these lists (an anchor per quad
+	// of cur at most), so that it grows only when the lists do and not as more
+	// of their quads differ.
+	t.tab = slices.Grow(t.tab[:0], tableSize(len(old)+len(cur)))
+	t.at = slices.Grow(t.at[:0], len(cur))
 	t.anchor = slices.Grow(t.anchor[:0], len(cur))
 	t.lisIdx = slices.Grow(t.lisIdx[:0], len(cur))
 	t.lisPre = grow32(t.lisPre, len(cur))
-	eq := func(o, n int) bool { return quadEq(&old[o], oldBds, &cur[n], curBds) }
 
-	// the common prefix and suffix
-	p := 0
-	for p < len(old) && p < len(cur) && eq(p, p) {
-		t.oldOK[p], t.newOK[p] = true, true
+	// The common prefix and suffix, matched without a mark in oldOK and
+	// newOK: most of most lists, so compared a block of quads at a time. (A
+	// backdrop names its recipe by index, so only if the recipes are equal.)
+	p, so, sn := 0, len(old), len(cur)
+	blocks := slices.Equal(oldBds, curBds)
+	for blocks && p+quadBlock <= min(so, sn) && sameBlock(&old[p], &cur[p]) {
+		p += quadBlock
+	}
+	for p < so && p < sn && quadEq(&old[p], oldBds, &cur[p], curBds) {
 		p++
 	}
-	so, sn := len(old), len(cur)
-	for so > p && sn > p && eq(so-1, sn-1) {
+	for blocks && min(so, sn)-quadBlock >= p && sameBlock(&old[so-quadBlock], &cur[sn-quadBlock]) {
+		so -= quadBlock
+		sn -= quadBlock
+	}
+	for so > p && sn > p && quadEq(&old[so-1], oldBds, &cur[sn-1], curBds) {
 		so--
 		sn--
-		t.oldOK[so], t.newOK[sn] = true, true
 	}
 	if so > p || sn > p {
 		// Scrolling a long list can move hundreds of glyphs together.
@@ -175,7 +222,7 @@ func (t *DamageTracker) diff(l *DrawList, w, h int, writes []TextureWrite) Damag
 	if len(writes) > 0 {
 		for i := range cur {
 			q := &cur[i]
-			if t.newOK[i] && (q.Mode == ModeMaskR8 || q.Mode == ModeRGBA) && sampled(q, writes) {
+			if (i < p || i >= sn || t.newOK[i]) && (q.Mode == ModeMaskR8 || q.Mode == ModeRGBA) && sampled(q, writes) {
 				t.add(quadBounds(q, w, h))
 			}
 		}
@@ -211,41 +258,42 @@ func denseChange(old, cur []Quad) bool {
 // matchMiddle matches old[p:so] with cur[p:sn]: the quads unique in both,
 // kept in order, then equal neighbours on each side of them.
 func (t *DamageTracker) matchMiddle(old []Quad, oldBds []Backdrop, cur []Quad, curBds []Backdrop, p, so, sn int) {
-	t.ents = t.ents[:0]
+	n := (so - p) + (sn - p)
+	size := tableSize(n)
+	tab, mask := t.tab[:size], uint32(size-1)
+	clear(tab)
+	// slot is the one of hash h: its own, or the empty one it takes.
+	slot := func(h uint32) int32 {
+		for i := h & mask; ; i = (i + 1) & mask {
+			if s := &tab[i]; s.h == h || s.o == 0 && s.n == 0 {
+				s.h = h
+				return int32(i)
+			}
+		}
+	}
 	for i := p; i < so; i++ {
-		t.ents = append(t.ents, damageEnt{quadHash(&old[i], oldBds), 0, int32(i)})
+		if s := &tab[slot(quadHash(&old[i], oldBds))]; s.o == 0 {
+			s.o = int32(i) + 1
+		} else {
+			s.o = -1
+		}
 	}
+	t.at = t.at[:0]
 	for i := p; i < sn; i++ {
-		t.ents = append(t.ents, damageEnt{quadHash(&cur[i], curBds), 1, int32(i)})
-	}
-	slices.SortFunc(t.ents, func(a, b damageEnt) int {
-		switch {
-		case a.h != b.h:
-			if a.h < b.h {
-				return -1
-			}
-			return 1
-		case a.side != b.side:
-			return int(a.side) - int(b.side)
+		k := slot(quadHash(&cur[i], curBds))
+		t.at = append(t.at, k)
+		if s := &tab[k]; s.n == 0 {
+			s.n = int32(i) + 1
+		} else {
+			s.n = -1
 		}
-		return int(a.i) - int(b.i)
-	})
+	}
 	t.anchor = t.anchor[:0]
-	for i := 0; i < len(t.ents); {
-		j := i
-		for j < len(t.ents) && t.ents[j].h == t.ents[i].h {
-			j++
+	for i, k := range t.at { // in the order of cur
+		if s := &tab[k]; s.o > 0 && s.n > 0 && quadEq(&old[s.o-1], oldBds, &cur[p+i], curBds) {
+			t.anchor = append(t.anchor, damagePair{s.o - 1, int32(p + i)})
 		}
-		// unique on each side: one old, then one new
-		if j-i == 2 && t.ents[i].side == 0 && t.ents[i+1].side == 1 {
-			o, n := t.ents[i].i, t.ents[i+1].i
-			if quadEq(&old[o], oldBds, &cur[n], curBds) {
-				t.anchor = append(t.anchor, damagePair{o, n})
-			}
-		}
-		i = j
 	}
-	slices.SortFunc(t.anchor, func(a, b damagePair) int { return int(a.n) - int(b.n) })
 	keep := t.lis()
 	// fill between the kept anchors (and the middle's ends) from both sides
 	lo, ln := p, p
@@ -315,16 +363,21 @@ func (t *DamageTracker) add(r [4]int32) {
 	if r[0] >= r[2] || r[1] >= r[3] {
 		return
 	}
+	if t.last < len(t.raw) && contains(t.raw[t.last], r) {
+		return // most often: the quads of a row, or of a scrolled list, lie together
+	}
 	for i, q := range t.raw {
 		switch {
 		case contains(q, r):
+			t.last = i
 			return
 		case contains(r, q):
-			t.raw[i] = r
+			t.raw[i], t.last = r, i
 			return
 		}
 	}
 	if len(t.raw) < rawMax {
+		t.last = len(t.raw)
 		t.raw = append(t.raw, r)
 		return
 	}
@@ -334,7 +387,7 @@ func (t *DamageTracker) add(r [4]int32) {
 			best, cost = i, c
 		}
 	}
-	t.raw[best] = union(t.raw[best], r)
+	t.raw[best], t.last = union(t.raw[best], r), best
 }
 
 // finish takes the backdrops' regions into the damage, merges it to
@@ -509,11 +562,11 @@ func sampled(q *Quad, writes []TextureWrite) bool {
 // bb): equal quads, a backdrop by its recipe rather than its index.
 func quadEq(a *Quad, ab []Backdrop, b *Quad, bb []Backdrop) bool {
 	if a.Mode != ModeBackdrop || b.Mode != ModeBackdrop {
-		return *a == *b
+		return sameQuad(a, b)
 	}
 	ra, rb := *a, *b
 	ra.Tex, rb.Tex = 0, 0
-	if ra != rb {
+	if !sameQuad(&ra, &rb) {
 		return false
 	}
 	ia, ib := int(a.Tex), int(b.Tex)
@@ -523,20 +576,35 @@ func quadEq(a *Quad, ab []Backdrop, b *Quad, bb []Backdrop) bool {
 	return ab[ia] == bb[ib]
 }
 
+// sameQuad reports whether a and b are the same bytes, which draw the same
+// pixels. *a == *b would compare 27 fields one by one, since most are floats
+// (it was 60 % of a diff's time); as bytes it is one memequal.
+func sameQuad(a, b *Quad) bool {
+	return *(*[quadSize]byte)(unsafe.Pointer(a)) == *(*[quadSize]byte)(unsafe.Pointer(b))
+}
+
+// quadBlock is how many quads sameBlock compares.
+const quadBlock = 16
+
+// sameBlock is sameQuad for the quadBlock quads that begin at a and at b.
+func sameBlock(a, b *Quad) bool {
+	return *(*[quadBlock * quadSize]byte)(unsafe.Pointer(a)) == *(*[quadBlock * quadSize]byte)(unsafe.Pointer(b))
+}
+
 // quadHash is a hash of q's value (a backdrop's without its index, whose
-// recipe quadEq compares).
-func quadHash(q *Quad, _ []Backdrop) uint64 {
+// recipe quadEq compares), four bytes at a time. Quads with equal hashes are
+// compared before they are matched, so a collision only finds less.
+func quadHash(q *Quad, _ []Backdrop) uint32 {
 	c := *q
 	if c.Mode == ModeBackdrop {
 		c.Tex = 0
 	}
-	b := unsafe.Slice((*byte)(unsafe.Pointer(&c)), quadSize)
 	h := uint64(14695981039346656037)
-	for _, x := range b {
-		h ^= uint64(x)
-		h *= 1099511628211
+	for _, x := range (*[quadSize / 4]uint32)(unsafe.Pointer(&c)) {
+		h = (h ^ uint64(x)) * 0x9E3779B97F4A7C15
+		h ^= h >> 32
 	}
-	return h
+	return uint32(h)
 }
 
 func union(a, b [4]int32) [4]int32 {
