@@ -117,7 +117,7 @@ func field(k *base.Kit, label string, buf *ui.TextBuffer, placeholder string, o 
 	padL := pt(k.Scale(), rc.InsetX)
 	padR := padL
 	var clearW float32
-	if search {
+	if search && !sr.Square {
 		// AppKit's outline is 26 pt tall outside with corners of about
 		// 12.4 pt, between a capsule of the frame (12) and one of the
 		// outline (13): half an outline's width less than the outline's
@@ -127,6 +127,8 @@ func field(k *base.Kit, label string, buf *ui.TextBuffer, placeholder string, o 
 			// A sub-capsule radius would enable continuous corner smoothing.
 			radius = h / 2
 		}
+	}
+	if search {
 		padL = pt(k.Scale(), sr.TextX)
 		cw, _ := k.IconSize(icon.ClearField)
 		clearW = theme.Snap(k.Pt(sr.ClearRight) + cw/2)

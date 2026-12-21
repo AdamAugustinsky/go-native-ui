@@ -20,6 +20,9 @@ type SearchRecipe struct {
 	// (secondaryLabelColor, #757575 measured), ClearHover and ClearPressed
 	// it under the pointer and pressed.
 	Icon, Clear, ClearHover, ClearPressed Tint
+	// Square gives it the text fields' corners in place of a capsule's ends,
+	// for an app whose two kinds of field sit together.
+	Square bool
 }
 
 // SearchLook is the search fields' recipe.
