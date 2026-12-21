@@ -172,7 +172,7 @@ func newGoSystem(f fontFinder) *goSystem {
 		cov:      make([]byte, 0, 128*128),
 		rast:     rasterizer{acc: make([]float32, 0, 130*128)},
 	}
-	s.runs.mem = &s.mem
+	s.runs.mem, s.atlas.mem = &s.mem, &s.mem
 	return s
 }
 
@@ -720,6 +720,6 @@ func (s *goSystem) Close() {
 	}
 	s.finder.close()
 	s.fonts, s.faces, s.datas = nil, nil, nil
-	s.runs, s.plays = newRunCache(), nil
+	s.runs, s.plays, s.atlas = newRunCache(), nil, newAtlas()
 	s.mem.Free()
 }

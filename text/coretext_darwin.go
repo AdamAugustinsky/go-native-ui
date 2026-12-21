@@ -311,7 +311,7 @@ func New() (*System, error) {
 		atlas:         newAtlas(),
 		paras:         newParaCache(),
 	}
-	s.runs.mem, s.paras.mem = &s.mem, &s.mem
+	s.runs.mem, s.paras.mem, s.atlas.mem = &s.mem, &s.mem, &s.mem
 	s.tmp = make([]byte, 0, 256)
 	s.name = make([]byte, 0, 256)
 	s.gbuf, s.xbuf, s.fbuf = make([]uint16, 0, 128), make([]float32, 0, 128), make([]FaceID, 0, 128)

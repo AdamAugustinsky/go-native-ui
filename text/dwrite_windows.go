@@ -356,7 +356,7 @@ func New() (*System, error) {
 		runs:      newRunCache(),
 		atlas:     newAtlas(),
 	}
-	s.runs.mem = &s.mem
+	s.runs.mem, s.atlas.mem = &s.mem, &s.mem
 	s.tnumFeature[0] = fontFeature{NameTag: dwFeatureTabularFigures, Parameter: 1}
 	s.tnumSet[0] = typographicFeatures{Features: &s.tnumFeature[0], Count: 1}
 	s.tnumPtr[0] = &s.tnumSet[0]
@@ -995,7 +995,7 @@ func (s *System) Close() {
 		com.Release(f.face)
 	}
 	s.fonts, s.faces = nil, nil
-	s.runs, s.plays = newRunCache(), nil
+	s.runs, s.plays, s.atlas = newRunCache(), nil, newAtlas()
 	s.mem.Free()
 	for _, p := range [...]*uintptr{&s.collection, &s.analyzer, &s.fallback, &s.factory2, &s.factory} {
 		com.Release(*p)
