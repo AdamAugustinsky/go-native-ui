@@ -18,15 +18,20 @@ func TestApply(t *testing.T) {
 		r := th.Resolve(fakeui.New(), 2, m)
 		tk := a3lab.Mode(m == theme.Dark)
 		want := map[theme.Role]uint32{
-			theme.Accent:      a3lab.Rust<<8 | 0xFF,
-			theme.Field:       tk.Sidebar<<8 | 0xFF,
-			theme.Pane:        tk.Bg<<8 | 0xFF,
-			theme.Raised:      tk.Card<<8 | 0xFF,
-			theme.Link:        tk.RustText<<8 | 0xFF,
-			theme.SidebarSel:  theme.ColA(tk.Fg, tk.Active),
-			theme.RowSelected: theme.ColA(tk.Fg, tk.Active),
-			theme.FocusRing:   theme.ColA(tk.RustLineOf, tk.RustLine), // --rust-line: rust's text colour in dark
-			theme.PaneButton:  theme.ColA(tk.Fg, tk.Fg50),
+			theme.Accent:       a3lab.Rust<<8 | 0xFF,
+			theme.Field:        tk.Sidebar<<8 | 0xFF,
+			theme.Pane:         tk.Bg<<8 | 0xFF,
+			theme.Raised:       tk.Card<<8 | 0xFF,
+			theme.Link:         tk.RustText<<8 | 0xFF,
+			theme.SidebarSel:   theme.ColA(tk.Fg, tk.Active),
+			theme.RowSelected:  theme.ColA(tk.Fg, tk.Active),
+			theme.FocusRing:    tk.Focus<<8 | 0xFF, // --focus-ring: rust's text colour in dark
+			theme.PaneButton:   tk.Fg50<<8 | 0xFF,
+			theme.Label2:       tk.Fg70<<8 | 0xFF, // opaque greys (tokens.css)
+			theme.Placeholder:  tk.Fg35<<8 | 0xFF,
+			theme.FieldOutline: tk.FieldEdge<<8 | 0xFF,
+			theme.Warning:      tk.Warn<<8 | 0xFF,
+			theme.Green:        tk.OK<<8 | 0xFF,
 		}
 		for role, c := range want {
 			if got := r.Colors[role]; got != c {
@@ -58,5 +63,32 @@ func TestApplyTextAndLines(t *testing.T) {
 	r := rex.Theme().Resolve(fakeui.New(), 2, theme.Light)
 	if r.Antialiased || r.Lines.Hairline != 1 {
 		t.Errorf("Rex: antialiased %v, hairline %v px; want false, 1", r.Antialiased, r.Lines.Hairline)
+	}
+}
+
+// The text's greys and the warning's text read at 4.5:1 or more on every surface they sit on
+// (the sidebar's paper, the main column, a card), the secondary and muted greys on a chosen row
+// too, and a text field's outline at 3:1, in both modes: what tokens.css made them opaque for.
+// tokens.css's faint grey and warning text dip under 4.5:1 on a light chosen row (4.0 to 4.4:1);
+// they follow the stylesheet, so that case is not held here.
+func TestTextContrast(t *testing.T) {
+	for _, tk := range []*a3lab.Tokens{&a3lab.Light, &a3lab.Dark} {
+		op := func(c uint32) uint32 { return c<<8 | 0xFF }
+		chosen := theme.ColA(tk.Fg, tk.Active)
+		for _, bg := range []uint32{tk.Sidebar, tk.Bg, tk.Card} {
+			check := func(name string, fg, under uint32) {
+				if c := theme.Contrast(op(fg), under); c < 4.5 {
+					t.Errorf("%s #%06X on #%08X: %.2f:1, want 4.5:1", name, fg, under, c)
+				}
+			}
+			for name, fg := range map[string]uint32{"fg-70": tk.Fg70, "fg-50": tk.Fg50, "fg-35": tk.Fg35, "warn-text": tk.WarnText} {
+				check(name, fg, op(bg))
+			}
+			check("fg-70 chosen", tk.Fg70, theme.Over(chosen, op(bg)))
+			check("fg-50 chosen", tk.Fg50, theme.Over(chosen, op(bg)))
+			if c := theme.Contrast(op(tk.FieldEdge), op(bg)); c < 3 {
+				t.Errorf("field edge #%06X on #%06X: %.2f:1, want 3:1", tk.FieldEdge, bg, c)
+			}
+		}
 	}
 }
