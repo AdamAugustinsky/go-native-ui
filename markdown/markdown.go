@@ -56,6 +56,7 @@ package markdown
 
 import (
 	"bytes"
+	"sync"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -261,12 +262,18 @@ func (d *Doc) CopyTo(dst *Doc) {
 // marks are the lengths of a Doc's arrays at a point of the conversion.
 type marks struct{ text, blocks, spans, links, align int }
 
+// gfm is the one goldmark parser. It only reads its tables after the first
+// parse (what a parse changes is in its Context), so every Parser shares it:
+// a transcript has a Parser per message, and the tables are 14 KB.
+var gfm = sync.OnceValue(func() parser.Parser {
+	return goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser()
+})
+
 // Parser parses documents, keeping its storage between calls. The zero
 // Parser is ready. It is not safe for concurrent use.
 type Parser struct {
 	src      []byte
 	doc      Doc
-	md       parser.Parser
 	stable   int   // the source offset the next Append parses from
 	mark     marks // the Doc's lengths before the block at stable
 	whole    bool  // link reference definitions: parse from the start each time
@@ -318,9 +325,6 @@ func (p *Parser) marks() marks {
 
 // reparse parses p.src from p.stable on, keeping what comes before.
 func (p *Parser) reparse() {
-	if p.md == nil {
-		p.md = goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser()
-	}
 	if p.whole {
 		p.stable, p.mark = 0, marks{}
 	}
@@ -332,7 +336,7 @@ func (p *Parser) reparse() {
 		return
 	}
 	pc := parser.NewContext()
-	root := p.md.Parse(text.NewReader(tail), parser.WithContext(pc))
+	root := gfm().Parse(text.NewReader(tail), parser.WithContext(pc))
 	if len(pc.References()) > 0 && from > 0 { // a definition can change links before it
 		p.whole = true
 		p.reparse()
