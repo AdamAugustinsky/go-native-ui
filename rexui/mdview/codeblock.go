@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"gonativeui/highlight"
+	"gonativeui/icon"
 	"gonativeui/rexui"
 	"gonativeui/text"
 	"gonativeui/theme"
@@ -61,6 +62,9 @@ type CodeRecipe struct {
 	// of the line numbers and GutterPad the space after them, in points.
 	Label, Gutter      rexui.Tint
 	LabelPt, GutterPad float32
+	// CopyIcon, when not 0, is the Copy button's icon (Kit.AddIcon), with the
+	// word in its tooltip.
+	CopyIcon icon.ID
 	// Added, Removed, Hunk and Hit are the bands behind added, removed and
 	// hunk lines and the highlighted line, which is a quiet tint of the
 	// accent (Rex's 14 % light, 24 % dark).
@@ -186,7 +190,11 @@ func CodeBlock(k *base.Kit, key ui.Key, src []byte, o CodeOpts) CodeSignal {
 		c.NextSize(ui.Pct(1), ui.Children(1))
 		c.NextAxis(ui.AxisX)
 		c.NextCross(ui.CrossCenter)
-		c.NextPadding(pt(sc, rc.PadX), pt(sc, 3), pt(sc, 4), 0)
+		if rc.CopyIcon != 0 { // the icon as far from the block's top as from its side
+			c.NextPadding(pt(sc, rc.PadX), pt(sc, 6), pt(sc, 6), 0)
+		} else {
+			c.NextPadding(pt(sc, rc.PadX), pt(sc, 3), pt(sc, 4), 0)
+		}
 		c.Push(c.BoxKeyed(0, ui.KeyN(key, 1), nil))
 		label := o.Label
 		if label == "" && o.Lang != highlight.Plain {
@@ -201,7 +209,16 @@ func CodeBlock(k *base.Kit, key ui.Key, src []byte, o CodeOpts) CodeSignal {
 			c.NextSize(ui.Grow(1), ui.Px(0))
 			c.Box(0, "lang")
 		}
-		if rexui.Button(k, rexui.CurrentStrings().Copy, rexui.ButtonOpts{Variant: rexui.ButtonPlain, Size: theme.SizeSmall}).Clicked {
+		var cp base.Signal
+		if word := rexui.CurrentStrings().Copy; rc.CopyIcon != 0 {
+			hit := theme.Snap(pt(sc, theme.HitSmall))
+			k.NextSize(ui.Px(hit), ui.Px(hit))
+			cp = rexui.IconButton(k, rc.CopyIcon, word, rexui.IconButtonOpts{Variant: rexui.IconBorderless, Size: theme.SizeSmall})
+			rexui.Tooltip(k, cp.ID, word)
+		} else {
+			cp = rexui.Button(k, word, rexui.ButtonOpts{Variant: rexui.ButtonPlain, Size: theme.SizeSmall})
+		}
+		if cp.Clicked {
 			if c.ClipboardSet != nil {
 				c.ClipboardSet(src)
 			}
