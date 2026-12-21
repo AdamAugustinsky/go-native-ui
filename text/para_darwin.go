@@ -37,6 +37,7 @@ type ctPara struct {
 
 	recent  recentParas // what a streaming paragraph continues (resume_darwin.go)
 	resumed int         // the offset the last layout went on from
+	plain   bool        // tests: no short cuts (resume, fitRest)
 }
 
 const (
@@ -223,14 +224,19 @@ func (s *System) layoutCT(p *Para, base int) {
 	top := pl.b.height
 	rtl := paraRTL(p, base)
 	for start := 0; start < n16; {
-		cnt := int(s.fr.Reset().Arg(ts).Arg(uintptr(start)).ArgF64(wpt).Call(sy.ctTypesetterSuggestLineBreak).R0())
+		ln, cnt := s.fitRest(p, ts, start, wpt, scale, rtl)
+		fits := cnt > 0
+		if !fits {
+			cnt = int(s.fr.Reset().Arg(ts).Arg(uintptr(start)).ArgF64(wpt).Call(sy.ctTypesetterSuggestLineBreak).R0())
+		}
 		if cnt <= 0 {
 			cnt = n16 - start
 		}
 		end := start + cnt
 		last := p.MaxLines > 0 && len(pl.b.lines) == p.MaxLines-1 && end < n16
-		var ln Line
-		if last && p.Ellipsis {
+		if fits {
+			// ln is the line
+		} else if last && p.Ellipsis {
 			ln = s.ellipsisLine(p, ts, start, wpt, scale, rtl)
 		} else {
 			ln = s.ctLine(p, ts, start, cnt, scale, rtl)
@@ -260,6 +266,34 @@ func (s *System) layoutCT(p *Para, base int) {
 	case !pl.b.truncated:
 		pl.b.fitLo, pl.b.fitHi = pl.b.width-fitSlack, float32(math.Inf(1))
 	}
+}
+
+// fitRest sets the rest of the paragraph's text, from unit u0 on, as one line
+// if it fits the width, and returns the units it takes; 0 if it does not fit,
+// or might not. Finding where a line breaks costs a quarter of a layout, and
+// the last line of a paragraph, a label and a line of code have no break to
+// find. It tries only what should fit, at half an em a character, and takes
+// only what fits with a point to spare, so CoreText decides every close call.
+func (s *System) fitRest(p *Para, ts uintptr, u0 int, wpt float64, scale float32, rtl bool) (Line, int) {
+	pl := &s.pl
+	cnt := len(pl.u16b) - 1 - u0
+	if pl.plain || float64(cnt)*float64(s.fonts[p.Fonts[0]].desc.SizePt)/2 > wpt {
+		return Line{}, 0
+	}
+	for i, b := int(pl.u16b[u0]), p.Text; i < len(b); i++ {
+		// Anything that breaks a line by itself, or that this code does not know.
+		if c := b[i]; c < ' ' && c != '\t' || c == 0x7F || c == 0xC2 && i+1 < len(b) && b[i+1] < 0xA0 || c == 0xE2 && newlineAt(b, i) > 0 {
+			return Line{}, 0
+		}
+	}
+	g0 := len(pl.b.glyphs)
+	ln := s.ctLine(p, ts, u0, cnt, scale, rtl)
+	if float64(ln.Width) > (wpt-1)*float64(scale) {
+		b := &pl.b
+		b.glyphs, b.xs, b.faces, b.clus, b.spanOf = b.glyphs[:g0], b.xs[:g0], b.faces[:g0], b.clus[:g0], b.spanOf[:g0]
+		return Line{}, 0
+	}
+	return ln, cnt
 }
 
 // ctLine sets the line of UTF-16 units [u0, u0+cnt) and appends its glyphs.

@@ -9,9 +9,9 @@ import (
 )
 
 // TestResumedLayout streams paragraphs of mixed scripts, emoji, styles and
-// newlines in pieces cut anywhere, and compares every layout with one of the
-// whole text made by a System that continues nothing: lines, glyphs, faces,
-// clusters, spans and positions, bit for bit.
+// newlines in pieces cut anywhere, and compares every layout with one that takes
+// no short cut (resume, fitRest): lines, glyphs, faces, clusters, spans and
+// positions, bit for bit.
 func TestResumedLayout(t *testing.T) {
 	words := []string{"the", "cache", "keeps", "layouts,", "it", "was", "asked", "for", "office", "AVAToWa", "naïve", "“quoted”", "(see", "below)", "—", "3.14", "42%",
 		"a/b/c_d.go", "x:=f(y)", "👩‍👩‍👧", "🎉", "e\u0301te\u0301", "日本語の文章", "漢字", "한국어", "שלום", "עולם", "مرحبا", "بالعالم", "ภาษาไทยคำ", "हिन्दी", "well-known", "https://example.com/a?b=c&d=e",
@@ -23,6 +23,7 @@ func TestResumedLayout(t *testing.T) {
 	}
 	rng := rand.New(rand.NewPCG(uint64(docs), 3))
 	s, whole := newSys(t), newSys(t)
+	whole.pl.plain = true
 	var fonts [2][]FontKey
 	for i, sys := range []*System{s, whole} {
 		for _, d := range []FontDesc{{SizePt: 13, Scale: 2}, {SizePt: 13, Scale: 2, Weight: 700}, {Family: "Menlo", SizePt: 12, Scale: 2}, {SizePt: 20, Scale: 2}} {
@@ -67,7 +68,6 @@ func TestResumedLayout(t *testing.T) {
 				resumed++
 			}
 			p.Fonts = fonts[1]
-			whole.pl.recent = recentParas{}
 			want := whole.Paragraph(whole.Layout(&p))
 			same := got.Width == want.Width && got.Height == want.Height && got.Truncated == want.Truncated && got.FitFrom == want.FitFrom && got.FitTo == want.FitTo &&
 				slices.Equal(got.Lines, want.Lines) && slices.Equal(got.Glyphs, want.Glyphs) && slices.Equal(got.X, want.X) && slices.Equal(got.Clusters, want.Clusters) &&
@@ -86,5 +86,36 @@ func TestResumedLayout(t *testing.T) {
 	t.Logf("%d of %d layouts continued another", resumed, steps)
 	if resumed < steps/10 {
 		t.Error("the test hardly tested anything")
+	}
+}
+
+// TestFitRest lays out one-line and few-line texts at widths around where they
+// just fit, with and without the short cut that sets the rest of a text as one
+// line.
+func TestFitRest(t *testing.T) {
+	s, plain := newSys(t), newSys(t)
+	plain.pl.plain = true
+	for _, text := range []string{"Send", "three words here", "a line of prose that ends in a space ", "tabs\tand\tmore", "MMMM WWWW", "iiii llll", "日本語の文章です", "👩‍👩‍👧 family", "שלום world",
+		"two\nlines", "ends in a newline\n", "next\u0085line", "sep\u2028arated", "form\ffeed", "del\x7f", "soft\u00adhyphen", "x"} {
+		for _, d := range []FontDesc{{SizePt: 13, Scale: 2}, {SizePt: 12, Scale: 2, Mono: true}, {SizePt: 28, Scale: 1, Weight: 700}} {
+			a, b := []FontKey{s.Font(d)}, []FontKey{plain.Font(d)}
+			p := Para{Text: []byte(text), Fonts: b}
+			nat := plain.Paragraph(plain.Layout(&p)).Width
+			for i := -30; i <= 30; i++ {
+				p.Width = nat + float32(i)*0.17*d.Scale
+				if i == -30 {
+					p.Width = 0
+				}
+				p.MaxLines, p.Ellipsis = max(i%4, 0), i%8 == 1
+				p.Fonts = b
+				want := plain.Paragraph(plain.Layout(&p))
+				p.Fonts = a
+				got := s.Paragraph(s.Layout(&p))
+				if !slices.Equal(got.Lines, want.Lines) || !slices.Equal(got.Glyphs, want.Glyphs) || !slices.Equal(got.X, want.X) || !slices.Equal(got.Clusters, want.Clusters) ||
+					got.Width != want.Width || got.Height != want.Height || got.Truncated != want.Truncated || got.FitFrom != want.FitFrom || got.FitTo != want.FitTo {
+					t.Fatalf("%q at %v (it is %v wide), %d lines at most: %+v, want %+v", text, p.Width, nat, p.MaxLines, got.Lines, want.Lines)
+				}
+			}
+		}
 	}
 }

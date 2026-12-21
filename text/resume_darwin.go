@@ -33,7 +33,7 @@ func (s *System) resume(p *Para) int {
 	if rc.gen != s.paras.gen {
 		*rc = recentParas{gen: s.paras.gen, from: -1}
 	}
-	if p.MaxLines > 0 || p.Dir == DirRTL {
+	if p.MaxLines > 0 || p.Dir == DirRTL || s.pl.plain {
 		return 0
 	}
 	for i, r := range rc.refs {
