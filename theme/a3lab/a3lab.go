@@ -26,9 +26,12 @@ const (
 // Tokens are one mode's colours, 0xRRGGBB, with the text's and the lines'
 // opacities over Fg (the stylesheet's rgba(ink, a) and rgba(paper, a)).
 type Tokens struct {
-	// Bg is the main column's colour, Sidebar the sidebar's, Card a card's
-	// (the composer, a menu, a dialog), CodeBg a code block's.
-	Bg, Sidebar, Card, CodeBg uint32
+	// Bg is the web app's main column and a well on a card, Sidebar the
+	// sidebar's, Card a card's (the composer, a menu, a dialog), CodeBg a code
+	// block's. Pane is a native window's main column: it floats on the
+	// sidebar's paper as a card (rexui.FlatPane.Card), so it stands a full step
+	// off it where the web app's flat column needs only a tint.
+	Bg, Sidebar, Card, CodeBg, Pane uint32
 	// Fg is the text's colour; Fg70, Fg50 and Fg35 the secondary, muted and
 	// faint text, opaque (--fg-70, --fg-50, --fg-35).
 	Fg, Fg70, Fg50, Fg35 uint32
@@ -48,7 +51,7 @@ type Tokens struct {
 // Light and Dark are the stylesheet's two modes.
 var (
 	Light = Tokens{
-		Bg: 0xF7F7F8, Sidebar: Paper, Card: 0xFFFFFF, CodeBg: 0xF1F1F3,
+		Bg: 0xF7F7F8, Sidebar: Paper, Card: 0xFFFFFF, CodeBg: 0xF6F6F7, Pane: 0xFFFFFF,
 		Fg: Ink, Fg70: 0x414149, Fg50: 0x565662, Fg35: 0x626272, FieldEdge: 0x83838E,
 		Line: 0.09, LineStrong: 0.16, Hover: 0.045, Active: 0.08,
 		RustText: 0x964818, Focus: Rust, RustSoft: 0.09, RustLine: 0.45, RustLineOf: Rust,
@@ -56,7 +59,7 @@ var (
 		Warn: 0xC98A1B, WarnText: 0x8F5F0A, WarnSoft: 0.13,
 	}
 	Dark = Tokens{
-		Bg: 0x111117, Sidebar: Ink, Card: 0x1A1A21, CodeBg: Ink,
+		Bg: 0x111117, Sidebar: Ink, Card: 0x202028, CodeBg: 0x101016, Pane: 0x17171D,
 		Fg: Paper, Fg70: 0xC9C9CF, Fg50: 0xA8A8B4, Fg35: 0x9393A3, FieldEdge: 0x767684,
 		Line: 0.08, LineStrong: 0.15, Hover: 0.05, Active: 0.09,
 		RustText: 0xD98E57, Focus: 0xD98E57, RustSoft: 0.16, RustLine: 0.5, RustLineOf: 0xD98E57,
@@ -106,7 +109,7 @@ func Apply(th *theme.Theme) {
 		c := &th.Roles[m]
 		set := func(r theme.Role, v uint32) { c[r], th.Own[r] = v, true }
 		set(theme.Field, op(t.Sidebar))
-		set(theme.Pane, op(t.Bg))
+		set(theme.Pane, op(t.Pane))
 		set(theme.Raised, op(t.Card))
 		set(theme.Label, op(t.Fg))
 		set(theme.Text, op(t.Fg))
@@ -196,8 +199,8 @@ func (t *Tokens) neutrals(set func(theme.Role, uint32)) {
 	set(theme.CapsuleRim, fg(t.LineStrong))
 	set(theme.CapsuleRimInactive, fg(t.Line))
 	set(theme.CapsuleHighlight, 0)
-	set(theme.ScrollEdgeBar, op(t.Bg))
-	set(theme.ScrollEdgeBarInactive, op(t.Bg))
+	set(theme.ScrollEdgeBar, op(t.Pane))
+	set(theme.ScrollEdgeBarInactive, op(t.Pane))
 	set(theme.ScrollEdgeLine, fg(t.Line))
 	set(theme.AccessoryLine, fg(t.Line))
 }

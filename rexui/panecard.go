@@ -63,11 +63,40 @@ type FlatPane struct {
 	// the card along Sides (none when Sides is 0 or Line is None).
 	Line  Tint
 	Sides ui.Sides
+	// Card floats the region on the window's field instead: the theme's pane
+	// radius, the hairline all round (Sides is not read) and FlatCardLook's
+	// shadows under it. The app keeps the cards an inset and a gutter apart
+	// (theme.SetPaneGrid).
+	Card bool
 	// Drag, when not 0, makes the card's top Drag points move the window
 	// (a web app's titlebar region: Electron's -webkit-app-region: drag),
 	// for a window whose titlebar band lies under its cards. What the card
 	// builds there keeps its clicks.
 	Drag float32
+}
+
+// FlatCardRecipe is the shadow under a flat card (FlatPane.Card).
+type FlatCardRecipe struct {
+	// Near is the tight shadow that seats the card, Far the wide one that
+	// lifts it.
+	Near, Far CardShadow
+}
+
+// CardShadow is one shadow: Y points down, Blur points wide (a stylesheet's
+// blur radius).
+type CardShadow struct {
+	Y, Blur float32
+	Color   Tint
+}
+
+func (s CardShadow) ui(k *base.Kit) ui.Shadow {
+	return ui.Shadow{OffY: k.Pt(s.Y), Sigma: k.Pt(s.Blur / 2), Color: s.Color.RGBA(k.Theme())}
+}
+
+// FlatCardLook is the flat cards' recipe.
+var FlatCardLook = FlatCardRecipe{
+	Near: CardShadow{Y: 1, Blur: 2, Color: OfPair(0x0000000D, 0x0000004D)},
+	Far:  CardShadow{Y: 4, Blur: 16, Color: OfPair(0x0000000D, 0x00000040)},
 }
 
 // PaneFocus is the pane card in use for an app that lays its cards out in
@@ -152,6 +181,11 @@ func BeginPaneCard(k *base.Kit, o PaneCardOpts) PaneCard {
 			c.NextBG(fill)
 			flags |= ui.DrawBackground
 		}
+		if f.Card {
+			c.NextRadius(r.Px.RadiusLarge)
+			c.NextShadows(FlatCardLook.Near.ui(k), FlatCardLook.Far.ui(k))
+			flags |= ui.DrawShadow
+		}
 	}
 	outer := c.BoxKeyed(flags, key, nil)
 	c.Push(outer)
@@ -207,11 +241,15 @@ func EndPaneCard(k *base.Kit, pc *PaneCard) {
 	if pc.drawn {
 		r.Chrome.EndSurface(c, r, pc.surf, pc.kg)
 	}
-	if f := pc.flat; f != nil && f.Sides != 0 {
+	if f := pc.flat; f != nil && (f.Card || f.Sides != 0) {
 		if line := f.Line.RGBA(r); line != 0 {
 			c.NextSize(ui.Pct(1), ui.Pct(1))
 			c.NextBorder(line, r.Px.BorderW)
-			c.NextBorderSides(f.Sides)
+			if f.Card {
+				c.NextRadius(r.Px.RadiusLarge)
+			} else {
+				c.NextBorderSides(f.Sides)
+			}
 			c.Box(base.Floating|ui.DrawBorder, "flat line")
 		}
 	}

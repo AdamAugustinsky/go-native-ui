@@ -180,7 +180,10 @@ func DropdownMenu(k *base.Kit, id ui.ID, build func(items *[]ui.MenuItem)) (item
 			items := k.MenuScratch()
 			build(items)
 			TidyMenu(items)
-			k.OpenPopup(base.PopupItems, owner, 0, c.Rect(id))
+			at := c.Rect(id) // a step off the button, over or under it
+			at[1] -= k.Pt(theme.Space1)
+			at[3] += k.Pt(theme.Space1)
+			k.OpenPopup(base.PopupItems, owner, 0, at)
 		}
 	}
 	if !pop.OpenBy(base.PopupItems, owner) {

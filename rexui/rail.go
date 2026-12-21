@@ -32,7 +32,10 @@ type RailRecipe struct {
 	// and current; Label and LabelSelected colour its symbol (the current one
 	// in the stronger colour).
 	Hover, Pressed, Selected Tint
-	Label, LabelSelected     Tint
+	// Ring outlines the current item in a hairline (None: no outline), for a
+	// Selected that is a tile raised on the rail rather than a wash.
+	Ring                 Tint
+	Label, LabelSelected Tint
 	// Rule is RailRule's colour, RuleW its length.
 	Rule  Tint
 	RuleW float32
@@ -50,7 +53,7 @@ var RailLook = RailRecipe{
 	Width: 56, Item: 40, Radius: 10, Gap: 4, PadY: 8,
 	Hover: Of(theme.RowHover), Pressed: Of(theme.RowPressed), Selected: Of(theme.RowSelected),
 	Label: Of(theme.Label2), LabelSelected: Of(theme.Label),
-	Rule: Of(theme.Separator), RuleW: 24,
+	Ring: None, Rule: Of(theme.Separator), RuleW: 24,
 	Badge: Of(theme.Accent), Dot: 8, BadgeRim: None,
 }
 
@@ -155,6 +158,10 @@ func BeginRailItem(k *base.Kit, label string, o RailItemOpts) RailItemBox {
 	c.NextRadius(k.Pt(rc.Radius))
 	if o.Selected {
 		c.NextSemState(ui.SemSelected)
+		if ring := rc.Ring.RGBA(r); ring&0xFF != 0 {
+			c.NextBorder(ring, r.Lines.Hairline)
+			flags |= ui.DrawBorder
+		}
 	}
 	c.NextAxis(ui.AxisX)
 	c.NextJustify(ui.JustifyCenter)

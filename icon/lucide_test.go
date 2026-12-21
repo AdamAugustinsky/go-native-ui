@@ -267,3 +267,13 @@ func TestFilledLucideIcons(t *testing.T) {
 		}
 	}
 }
+
+// Even keeps the line as thick at every size.
+func TestEvenStroke(t *testing.T) {
+	for _, pt := range []float32{12, 14, 16, 18, 20} {
+		s := Lucide("x").Size(pt).Even()
+		if w := lucideStroke(s.Weight) * float64(pt) / 24; w < 1.32 || w > 1.35 {
+			t.Errorf("%v pt: a %.2f pt line, want 1.33", pt, w)
+		}
+	}
+}

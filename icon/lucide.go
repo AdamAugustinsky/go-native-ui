@@ -42,6 +42,14 @@ func (s Spec) Size(pt float32) Spec {
 // Small returns s at LucideSmallPt.
 func (s Spec) Small() Spec { return s.Size(LucideSmallPt) }
 
+// Even returns s with its line as thick as a LucidePt icon's, whatever its
+// size: Lucide's line is a share of the grid, so an icon at 12 beside one at
+// 16 is drawn thinner and the two read as different sets. Set the size first.
+func (s Spec) Even() Spec {
+	s.Weight = float32((2*LucidePt/float64(s.Pt) - 2) / 1.25)
+	return s
+}
+
 // Filled returns s with its shapes filled as well as stroked (Spec.Fill).
 func (s Spec) Filled() Spec {
 	s.Fill = true
