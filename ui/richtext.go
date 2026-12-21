@@ -667,8 +667,6 @@ func (c *Context) emitRich(l *gpu.DrawList, b *box, r *richRec, clip [4]float32)
 		}
 		return st
 	}
-	var smooth [MaxRichStyles]uint8
-	var smoothOK uint32
 	// The span backgrounds of every line (pass 0), then a selection's
 	// highlight over them, then the glyphs and decorations of every line.
 	for pass := 0; pass < 2; pass++ {
@@ -691,19 +689,17 @@ func (c *Context) emitRich(l *gpu.DrawList, b *box, r *richRec, clip [4]float32)
 				continue
 			}
 			// Glyphs.
-			for g := ln.G0; g < ln.G1; g++ {
+			for g := ln.G0; g < ln.G1; {
 				st := styleOf(g)
-				col := colOf(st)
-				if col&255 == 0 {
-					continue
+				e := g + 1
+				for e < ln.G1 && styleOf(e) == st {
+					e++
 				}
-				if smoothOK&(1<<st) == 0 {
-					smoothOK |= 1 << st
-					if b.flags&NoFontSmoothing == 0 && !c.Theme.NoFontSmoothing {
-						smooth[st] = text.SmoothLevel(col)
-					}
+				if col := colOf(st); col&255 != 0 {
+					v := text.RunView{Glyphs: pv.Glyphs[g:e], X: pv.X[g:e], Faces: pv.Faces[g:e]}
+					c.emitLine(l, b, paraLine(b.para, b.paraGen, g, e), v, ox, baseline-snap(styles[st].Shift), clip, [2]float32{}, col)
 				}
-				c.emitGlyph(l, pv.Faces[g], pv.Glyphs[g], ox+pv.X[g], baseline-snap(styles[st].Shift), clip, col, smooth[st])
+				g = e
 			}
 			// Decorations, per stretch of one span.
 			for g := ln.G0; g < ln.G1; {
