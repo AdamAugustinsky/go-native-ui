@@ -172,7 +172,8 @@ func classify(pcs []uintptr) (s Site, own bool) {
 		}
 	}
 	switch {
-	case s.Func == "" || pkgOf(s.Func) == "runtime" || strings.HasPrefix(s.Func, "internal/runtime/"):
+	case s.Func == "" || pkgOf(s.Func) == "runtime" || strings.HasPrefix(s.Func, "internal/runtime/"),
+		strings.HasPrefix(s.Func, "gonativeui/internal/heaptrim."): // the collector's: once a collection
 		s.Class = Runtime
 	case ours:
 		s.Class = Ours
