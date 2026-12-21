@@ -13,6 +13,22 @@ func in(t *testing.T, l Locale, f func()) {
 	f()
 }
 
+func TestDayHeadingAtLocalMidnight(t *testing.T) {
+	zone := time.FixedZone("BRT", -3*3600)
+	now := DayAt(time.Date(2026, 1, 1, 0, 1, 0, 0, zone))
+	older := DayAt(time.Date(2025, 12, 31, 1, 0, 0, 0, time.UTC).In(zone))
+	in(t, PtBR, func() {
+		if DayHeading(now-1, now) != "Ontem" || DayHeading(older, now) != "30 de dezembro de 2025" {
+			t.Fatal("calendar groups must use the local date across the year boundary")
+		}
+	})
+	in(t, English, func() {
+		if DayHeading(older, now) != "December 30, 2025" || DayHeading(DayAt(time.Time{}), now) != "No date" {
+			t.Fatal("wrong year or undated group")
+		}
+	})
+}
+
 func TestAgo(t *testing.T) {
 	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
 	cases := []struct {

@@ -72,6 +72,7 @@ const (
 
 	optionURL                = 34     // WINHTTP_OPTION_URL
 	optionDisableFeature     = 63     // WINHTTP_OPTION_DISABLE_FEATURE
+	optionAutoLogonPolicy    = 77     // WINHTTP_OPTION_AUTOLOGON_POLICY
 	optionUpgradeToWebSocket = 114    // WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET
 	optionProxyUsername      = 0x1002 // WINHTTP_OPTION_PROXY_USERNAME
 	optionProxyPassword      = 0x1003 // WINHTTP_OPTION_PROXY_PASSWORD
@@ -268,7 +269,17 @@ func OpenRequest(conn uintptr, verb, target string, secure, noKeepAlive bool) (u
 	if noKeepAlive {
 		features |= disableKeepAlive
 	}
-	SetOptionDWORD(h, optionDisableFeature, features)
+	// An arbitrary web link is never authorization to supply the user's
+	// Windows credentials, including after redirects to intranet hosts.
+	const autoLogonHigh = 2 // WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH
+	if err := SetOptionDWORD(h, optionAutoLogonPolicy, autoLogonHigh); err != nil {
+		CloseHandle(h)
+		return 0, err
+	}
+	if err := SetOptionDWORD(h, optionDisableFeature, features); err != nil {
+		CloseHandle(h)
+		return 0, err
+	}
 	return h, nil
 }
 

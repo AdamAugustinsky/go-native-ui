@@ -169,6 +169,17 @@ func installDir(o Options) (string, error) {
 
 func samePath(a, b string) bool { return strings.EqualFold(filepath.Clean(a), filepath.Clean(b)) }
 
+// sameFile reports whether a and b are one file, however their paths read
+// (a short 8.3 name and the long one, a different case).
+func sameFile(a, b string) bool {
+	if samePath(a, b) {
+		return true
+	}
+	x, errA := os.Stat(a)
+	y, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(x, y)
+}
+
 // inside reports whether p is in the folder dir.
 func inside(dir, p string) bool {
 	return strings.HasPrefix(strings.ToLower(filepath.Clean(p)), strings.ToLower(filepath.Clean(dir))+`\`)
@@ -220,7 +231,17 @@ func osInstall(o Options) error {
 		return err
 	}
 	dst := filepath.Join(dir, exeName(exe))
-	if !samePath(exe, dst) {
+	here := sameFile(exe, dst)
+	copyIt := !here
+	if !here {
+		switch c := installedAgainst(o, dst); {
+		case c > 0:
+			return handOff(o, dst, dir)
+		case c == 0:
+			copyIt = false // this very version: registered again, not copied
+		}
+	}
+	if copyIt {
 		files, err := companions(exe)
 		if err != nil {
 			return err
@@ -237,6 +258,7 @@ func osInstall(o Options) error {
 			return fmt.Errorf("install: copying the executable: %w", err)
 		}
 	}
+	tidy(dir, dst, o.Obsolete)
 	if err := register(o, dir, dst); err != nil {
 		return err
 	}
@@ -245,7 +267,7 @@ func osInstall(o Options) error {
 			return fmt.Errorf("install: the Start-menu shortcut: %w", err)
 		}
 	}
-	if o.Relaunch && !samePath(exe, dst) {
+	if o.Relaunch && !here {
 		p, err := winproc.Start(dst, os.Args[1:], dir)
 		if err != nil {
 			return fmt.Errorf("install: starting the installed copy: %w", err)
@@ -253,6 +275,156 @@ func osInstall(o Options) error {
 		p.Release()
 	}
 	return nil
+}
+
+// installedAgainst compares the version installed at dst with o.Version: 1
+// when the installed one is newer, 0 the same, -1 older or unknown (no
+// executable there, no entry of o.ID or one that names another executable,
+// a DisplayVersion that is not a version).
+func installedAgainst(o Options, dst string) int {
+	if st, err := os.Stat(dst); err != nil || !st.Mode().IsRegular() {
+		return -1
+	}
+	key := uninstallRoot + o.ID
+	if p, err := winreg.GetString(key, valExe); err == nil && p != "" && !sameFile(p, dst) {
+		return -1
+	}
+	theirs, err := winreg.GetString(key, "DisplayVersion")
+	if err != nil {
+		return -1
+	}
+	c, ok := compareVersions(theirs, o.Version)
+	if !ok {
+		return -1
+	}
+	return c
+}
+
+// handOff leaves a newer installed copy as it is and, with Relaunch, starts
+// it.
+func handOff(o Options, dst, dir string) error {
+	theirs, _ := winreg.GetString(uninstallRoot+o.ID, "DisplayVersion")
+	if o.Relaunch {
+		p, err := winproc.Start(dst, os.Args[1:], dir)
+		if err != nil {
+			return fmt.Errorf("install: %s is installed and newer than %s, and did not start: %w", theirs, o.Version, err)
+		}
+		p.Release()
+	}
+	return fmt.Errorf("%w (%s, this is %s)", ErrNewerInstalled, theirs, o.Version)
+}
+
+func osRefresh(o Options) (bool, error) {
+	if err := checkWindows(o); err != nil {
+		return false, err
+	}
+	exe, err := self()
+	if err != nil {
+		return false, err
+	}
+	dir, err := installDir(o)
+	if err != nil {
+		return false, err
+	}
+	dst := filepath.Join(dir, exeName(exe))
+	if !sameFile(exe, dst) {
+		return false, nil
+	}
+	tidy(dir, dst, o.Obsolete)
+	key := uninstallRoot + o.ID
+	if !winreg.Exists(key) {
+		return true, nil // only Install writes an entry (an uninstall may be under way)
+	}
+	if p, err := winreg.GetString(key, valExe); err == nil && p != "" && !sameFile(p, dst) {
+		return true, nil // the entry is another install's
+	}
+	k, err := winreg.Create(key)
+	if err != nil {
+		return true, fmt.Errorf("install: the uninstall entry: %w", err)
+	}
+	defer k.Close()
+	if v, _ := k.String("DisplayVersion"); o.Version != "" && v != o.Version {
+		if err := k.SetString("DisplayVersion", o.Version); err != nil {
+			return true, fmt.Errorf("install: the uninstall entry: %w", err)
+		}
+	}
+	if size := installSize(dir, dst); func() bool { n, err := k.DWORD("EstimatedSize"); return err != nil || n != size }() {
+		if err := k.SetDWORD("EstimatedSize", size); err != nil {
+			return true, fmt.Errorf("install: the uninstall entry: %w", err)
+		}
+	}
+	return true, nil
+}
+
+// tidy removes from the install folder dir the executables earlier installs
+// set aside (*.gnui-old-*) and, once none is left (one that will not go is
+// still running and may yet load them), the obsolete files: never the
+// executable exe nor a file this version declares beside it.
+func tidy(dir, exe string, obsolete []string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	running := false
+	for _, e := range ents {
+		if e.Type().IsRegular() && strings.Contains(strings.ToLower(e.Name()), ".gnui-old-") {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !os.IsNotExist(err) {
+				running = true
+			}
+		}
+	}
+	if running || len(obsolete) == 0 {
+		return
+	}
+	keep := []string{filepath.Base(exe)}
+	if v, ok := ownVersion(); ok {
+		if names, err := winres.Files(v); err == nil {
+			keep = append(keep, names...)
+		}
+	}
+	for _, n := range obsolete {
+		if !validFileName(n) || containsFold(keep, n) {
+			continue
+		}
+		p := filepath.Join(dir, n)
+		if st, err := os.Lstat(p); err == nil && st.Mode().IsRegular() {
+			os.Remove(p)
+		}
+	}
+}
+
+func validFileName(n string) bool {
+	return n != "" && n != "." && n != ".." && !strings.ContainsAny(n, `\/:*?"<>|`)
+}
+
+func containsFold(list []string, s string) bool {
+	for _, x := range list {
+		if strings.EqualFold(x, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// installSize is the install's size for EstimatedSize, in KiB rounded up:
+// the executable and the files this version declares beside it, not what
+// else the folder holds (an executable set aside, a file of the person's).
+func installSize(dir, exe string) uint32 {
+	files := []string{exe}
+	if v, ok := ownVersion(); ok {
+		if names, err := winres.Files(v); err == nil {
+			for _, n := range names {
+				files = append(files, filepath.Join(dir, n))
+			}
+		}
+	}
+	var n int64
+	for _, f := range files {
+		if st, err := os.Stat(f); err == nil && st.Mode().IsRegular() {
+			n += st.Size()
+		}
+	}
+	return uint32(min((n+1023)/1024, 1<<32-1))
 }
 
 // companions are the files beside the executable exe that its version
@@ -346,16 +518,7 @@ func register(o Options, dir, exe string) error {
 		return fmt.Errorf("install: the uninstall entry: %w", err)
 	}
 	defer k.Close()
-	size := uint32(0)
-	if ents, err := os.ReadDir(dir); err == nil {
-		var n int64
-		for _, e := range ents {
-			if fi, err := e.Info(); err == nil && fi.Mode().IsRegular() {
-				n += fi.Size()
-			}
-		}
-		size = uint32((n + 1023) / 1024)
-	}
+	size := installSize(dir, exe)
 	cmd := `"` + exe + `" ` + UninstallArg
 	for _, v := range []struct{ k, v string }{
 		{"DisplayName", o.Name}, {"DisplayVersion", o.Version}, {"Publisher", o.Publisher},
@@ -428,6 +591,9 @@ func osUninstall(o Options) error {
 	dir, _ := winreg.GetString(key, "InstallLocation")
 	if o.Name == "" {
 		o.Name, _ = winreg.GetString(key, "DisplayName")
+		if checkWindows(o) != nil { // a name read from the registry is no folder name of ours
+			o.Name = ""
+		}
 	}
 	if dir == "" && o.Name != "" && installed == "" {
 		dir, _ = installDir(o)
@@ -463,14 +629,27 @@ func osUninstall(o Options) error {
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("install: uninstall: %w", err)
 	}
-	// The folder, when it is the one Install made: it holds the executable
-	// the entry named.
-	if dir == "" || installed == "" || !samePath(filepath.Dir(installed), dir) || len(strings.Split(filepath.Clean(dir), `\`)) < 3 {
+	// The folder, only when it is the one Install makes for o (never another
+	// one a damaged entry names) and it is shown to be this app's: it holds
+	// the executable the entry named, or the running one.
+	if o.Name == "" && o.Dir == "" {
+		return nil
+	}
+	target, err := installDir(o)
+	if err != nil || len(strings.Split(filepath.Clean(target), `\`)) < 3 {
 		return nil
 	}
 	exe, err := self()
 	if err != nil {
 		return err
+	}
+	owned := installed != "" && samePath(filepath.Dir(installed), target) && (dir == "" || samePath(dir, target))
+	if !owned && !inside(target, exe) {
+		return nil
+	}
+	dir = target
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return nil
 	}
 	if !inside(dir, exe) {
 		if err := winproc.RemoveAll(dir); err != nil {
@@ -550,7 +729,9 @@ func runCleanup(dir, handle string) int {
 	}
 	syscall.CloseHandle(h)
 	status := 0
-	if winproc.RemoveAll(dir) != nil {
+	if reinstalled(dir) { // installed again while this waited: the folder is that install's
+		status = 1
+	} else if winproc.RemoveAll(dir) != nil {
 		status = 1
 	}
 	// cmd.exe waits about two seconds (ping) for this process to end, then
@@ -566,6 +747,22 @@ func runCleanup(dir, handle string) int {
 		cmd.Process.Release()
 	}
 	return status
+}
+
+// reinstalled reports whether an uninstall entry names an executable in dir.
+func reinstalled(dir string) bool {
+	k, err := winreg.Open(strings.TrimSuffix(uninstallRoot, `\`))
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	subs, _ := k.SubKeys()
+	for _, s := range subs {
+		if p, err := winreg.GetString(uninstallRoot+s, valExe); err == nil && p != "" && inside(dir, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- The shortcut: IShellLinkW with System.AppUserModel.ID ----

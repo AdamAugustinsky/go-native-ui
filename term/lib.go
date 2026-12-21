@@ -86,7 +86,21 @@ func LibraryPaths() []string {
 // it is usable: nil, or an error wrapping [ErrUnavailable]. Only the first
 // call looks; later calls return the same answer.
 func Available() error {
-	lib.once.Do(load)
+	lib.once.Do(func() { load(LibraryPaths()) })
+	return lib.err
+}
+
+// LoadLibrary chooses a single installed copy instead of searching for a
+// library beside the executable. Call before New or Available, for example
+// after unpacking a library embedded in a single-file distribution.
+func LoadLibrary(path string) error {
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("%w: an absolute library path is required", ErrUnavailable)
+	}
+	lib.once.Do(func() { load([]string{path}) })
+	if lib.err == nil && lib.path != path {
+		return fmt.Errorf("%w: a different library has already been loaded", ErrUnavailable)
+	}
 	return lib.err
 }
 
@@ -99,10 +113,10 @@ func LibraryPath() string {
 	return lib.path
 }
 
-func load() {
+func load(paths []string) {
 	var tried []string
 	var last error
-	for _, p := range LibraryPaths() {
+	for _, p := range paths {
 		if _, err := os.Stat(p); err != nil {
 			tried = append(tried, p)
 			continue

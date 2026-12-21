@@ -468,6 +468,29 @@ func profileChild(t *testing.T, phase, url, val string) map[string]string {
 // Eval and Capture (D94): a script's value as JSON, awaited; undefined as
 // null; a throw and a rejection as ErrScript with the page's message; a click
 // that navigates; the page's own globals; and a capture of a green page.
+func TestRestrictedDocument(t *testing.T) {
+	h := startApp(t)
+	p := newPages(t)
+	v := h.openReady(webview.Options{
+		DocumentURL: p.url("/a"), Allow: webview.PermDisplay, OnTop: true, KeepAlive: true,
+	})
+	h.navigate(v, p.url("/a?embed=1"), "Page A")
+	var denied, evalErr error
+	h.Do(func(*app.App) {
+		denied = v.Navigate(p.url("/a") + "/other")
+		_, evalErr = v.Eval("document.querySelector('a').click()")
+	})
+	if !errors.Is(denied, webview.ErrBadURL) || evalErr != nil {
+		t.Fatalf("navigation = %v, script = %v", denied, evalErr)
+	}
+	h.wait("the blocked link", 10*time.Second, func() bool { return v.Blocked() == p.url("/b") })
+	h.Do(func(*app.App) {
+		if v.State().Title != "Page A" {
+			t.Errorf("the restricted page was replaced")
+		}
+	})
+}
+
 func TestEvalAndCapture(t *testing.T) {
 	h := startApp(t)
 	p := newPages(t)

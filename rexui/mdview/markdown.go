@@ -193,6 +193,11 @@ type MarkdownOpts struct {
 	// Markdown. A chat shows a paragraph of images alone (Doc.Images) as the
 	// pictures. The paragraph keeps its selection part.
 	Embed func(block int, indent float32) bool
+	// LinkHelp, when set, names where a link goes (dest is Doc.LinkDest):
+	// the tooltip of its text while the pointer is over it ("Abrir no
+	// Navegador", "example.com/docs"). "" shows none. It is asked only for
+	// the link under the pointer.
+	LinkHelp func(dest []byte) string
 }
 
 // MarkdownSignal is what a document reports.
@@ -202,6 +207,12 @@ type MarkdownSignal struct {
 	// Link is the Tag of the link clicked this frame (Doc.LinkDest gives its
 	// destination), 0 for none; Hovered the one under the pointer.
 	Link, Hovered uint32
+	// Secondary is the Tag of the link that asked for its context menu this
+	// frame (a right-click, Shift+F10 or the accessibility "show menu" on it;
+	// ui.RichSignal.Secondary), 0 for none; SecondaryAt is where the menu
+	// opens, in window pixels (rexui.MenuAt).
+	Secondary   uint32
+	SecondaryAt [2]float32
 	// Copied is the index in Doc.Blocks of the code block whose Copy button
 	// put its code on the clipboard, -1 for none.
 	Copied int
@@ -330,15 +341,10 @@ func Markdown(k *base.Kit, key ui.Key, d *markdown.Doc, o MarkdownOpts) Markdown
 			c.Pop()
 		case markdown.TableCell:
 			var n int
-			n, part = v.table(k, ml, bk, d, i, o.Item, part, &sig)
+			n, part = v.table(k, ml, bk, d, i, &o, part, &sig)
 			i += n - 1
 		}
-		if rs.Clicked != 0 {
-			sig.Link = rs.Clicked
-		}
-		if rs.Hovered != 0 {
-			sig.Hovered = rs.Hovered
-		}
+		linkSignal(k, d, &o, &rs, &sig)
 	}
 	for ; quote > 0; quote-- {
 		c.Pop()
@@ -346,6 +352,24 @@ func Markdown(k *base.Kit, key ui.Key, d *markdown.Doc, o MarkdownOpts) Markdown
 	c.Pop()
 	sig.Parts = part - o.Part
 	return sig
+}
+
+// linkSignal adds a text's link signal to the document's: the link clicked,
+// hovered and asking for its menu, and the hovered link's tooltip
+// (MarkdownOpts.LinkHelp) on the text.
+func linkSignal(k *base.Kit, d *markdown.Doc, o *MarkdownOpts, rs *ui.RichSignal, sig *MarkdownSignal) {
+	if rs.Clicked != 0 {
+		sig.Link = rs.Clicked
+	}
+	if rs.Secondary != 0 {
+		sig.Secondary, sig.SecondaryAt = rs.Secondary, rs.SecondaryAt
+	}
+	if rs.Hovered != 0 {
+		sig.Hovered = rs.Hovered
+		if o.LinkHelp != nil {
+			rexui.Tooltip(k, rs.ID, o.LinkHelp(d.LinkDest(rs.Hovered)))
+		}
+	}
 }
 
 // codeLabel is a code block's label: its language's name, "text" for a
@@ -440,7 +464,8 @@ var bullets = [...]string{"•###b", "◦###b", "▪###b"}
 // table builds the table whose first cell is block i: rows of equal columns
 // (each cell Grow(1)), the header row bold on a fill. It returns the number of
 // cells and the next part.
-func (v *MarkdownView) table(k *base.Kit, ml *MarkdownRecipe, key ui.Key, d *markdown.Doc, i int, item uint64, part uint16, sig *MarkdownSignal) (int, uint16) {
+func (v *MarkdownView) table(k *base.Kit, ml *MarkdownRecipe, key ui.Key, d *markdown.Doc, i int, o *MarkdownOpts, part uint16, sig *MarkdownSignal) (int, uint16) {
+	item := o.Item
 	c, r := k.Context(), k.Theme()
 	sc := k.Scale()
 	first := &d.Blocks[i]
@@ -505,12 +530,7 @@ func (v *MarkdownView) table(k *base.Kit, ml *MarkdownRecipe, key ui.Key, d *mar
 		c.NextTextColor(r.Colors[theme.Label])
 		rs := c.RichText(ui.KeyN(key, 1<<21+uint64(j)), d.Body(b), d.SpansOf(b), st, ui.RichOpts{Item: item, Part: part, LineHeight: v.lh})
 		part++
-		if rs.Clicked != 0 {
-			sig.Link = rs.Clicked
-		}
-		if rs.Hovered != 0 {
-			sig.Hovered = rs.Hovered
-		}
+		linkSignal(k, d, o, &rs, sig)
 		c.Pop()
 	}
 	if row >= 0 {

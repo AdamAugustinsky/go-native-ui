@@ -213,7 +213,7 @@ func load() error {
 	vd.Method(selWillOpenMenu, "v@:@@", willOpenMenu)
 	wk.viewCls, wk.viewDef = vd.Register(), vd
 
-	d := objc.Define("GNUIWebViewDelegate", objc.Cls("NSObject"), []string{"WKNavigationDelegate", "WKUIDelegate", "WKDownloadDelegate"})
+	d := objc.Define("GNUIWebViewDelegate", objc.Cls("NSObject"), []string{"WKNavigationDelegate", "WKUIDelegate", "WKDownloadDelegate", "WKScriptMessageHandler"})
 	d.Method(selDecideAction, "v@:@@@?", decideAction)
 	d.Method(selDecideResponse, "v@:@@@?", decideResponse)
 	d.Method(selDidStart, "v@:@@", func(c *ffi.CB) { post(c, LoadStarted, 0, 0) })
@@ -225,6 +225,8 @@ func load() error {
 	d.Method(selResponseDownload, "v@:@@@", becameDownload)
 	d.Method(selCreateWebView, "@@:@@@@", createWebView)
 	d.Method(selMediaPermission, "v@:@@@q@?", mediaPermission)
+	d.Method(objc.Sel("_webView:requestDisplayCapturePermissionForOrigin:initiatedByFrame:withSystemAudio:decisionHandler:"), "v@:@@@B@?", displayPermission)
+	d.Method(objc.Sel("userContentController:didReceiveScriptMessage:"), "v@:@@", displaySource)
 	d.Method(selDecideDestination, "v@:@@@@?", decideDestination)
 	d.Method(selDownloadDidFinish, "v@:@", downloadDidFinish)
 	d.Method(selDownloadDidFail, "v@:@@@", downloadDidFail)
@@ -255,17 +257,18 @@ func load() error {
 
 // view is the macOS backend of a View.
 type view struct {
-	id       uint32
-	opt      *Options
-	w        *platform.Window
-	host     platform.HostID
-	wv       objc.ID // GNUIWebView (+1)
-	del      objc.ID // GNUIWebViewDelegate (+1)
-	st       State
-	scratch  []byte
-	blockedU string
-	dls      []*download
-	closed   bool
+	id           uint32
+	opt          *Options
+	w            *platform.Window
+	host         platform.HostID
+	wv           objc.ID // GNUIWebView (+1)
+	del          objc.ID // GNUIWebViewDelegate (+1)
+	st           State
+	scratch      []byte
+	blockedU     string
+	dls          []*download
+	closed       bool
+	windowPicker bool
 	calls
 	reqs map[uint32]objc.Request // the running Evals' and Captures' blocks
 }
@@ -292,6 +295,13 @@ func osNew(w *platform.Window, o *Options) (backend, platform.HostID, uint32, er
 	cfg := objc.Send(objc.Send(objc.Cls("WKWebViewConfiguration"), selAlloc), selInit)
 	defer objc.Release(cfg)
 	objc.Send1(cfg, selSetDataStore, uintptr(store))
+	if o.Allow&PermDisplay != 0 && o.DocumentURL != "" {
+		// WebKit exposes display capture on systems supporting this optional setter.
+		prefs, enable := objc.Send(cfg, selPreferences), objc.Sel("_setScreenCaptureEnabled:")
+		if objc.SendBool1(prefs, selRespondsTo, uintptr(enable)) {
+			objc.Send1(prefs, enable, 1)
+		}
+	}
 	objc.Send1(objc.Send(cfg, selPreferences), selSetJSOpenWindows, 1) // window.open reaches createWebView:, where Options.NewWindows decides
 	if o.ApplicationName != "" {
 		objc.Send1(cfg, selSetAppName, uintptr(objc.Str(o.ApplicationName)))
@@ -319,7 +329,7 @@ func osNew(w *platform.Window, o *Options) (backend, platform.HostID, uint32, er
 	if objc.SendBool1(wv, selRespondsTo, uintptr(selSetInspectable)) {
 		objc.Send1(wv, selSetInspectable, uintptr(b2u(o.Inspectable)))
 	}
-	host, err := w.NewHost(platform.HostView, platform.HostOptions{View: uintptr(wv), Focusable: true, PassScroll: o.PassScroll})
+	host, err := w.NewHost(platform.HostView, platform.HostOptions{View: uintptr(wv), Focusable: true, PassScroll: o.PassScroll, OnTop: o.OnTop})
 	if err != nil {
 		objc.Send1(wv, selSetNavDelegate, 0)
 		objc.Send1(wv, selSetUIDelegate, 0)
@@ -328,6 +338,9 @@ func osNew(w *platform.Window, o *Options) (backend, platform.HostID, uint32, er
 		return nil, 0, 0, err
 	}
 	v.host = host
+	if o.Allow&PermDisplay != 0 && o.DocumentURL != "" {
+		objc.Send2(objc.Send(cfg, objc.Sel("userContentController")), objc.Sel("addScriptMessageHandler:name:"), uintptr(v.del), uintptr(objc.Str("gnuiDisplaySource")))
+	}
 	for i, p := range wk.paths {
 		if p != 0 {
 			objc.F.Reset().Arg(uintptr(wv)).Arg(uintptr(selAddObserver)).Arg(uintptr(v.del)).Arg(uintptr(p)).Arg(0).Arg(uintptr(i)).Call(objc.MsgSend)
@@ -437,7 +450,7 @@ func decideAction(c *ffi.CB) {
 	if v := viewOf(objc.ID(c.Int(0)), wk.delDef); v != nil {
 		u := objc.Send(objc.Send(action, selRequest), selURL)
 		switch {
-		case !v.allowedURL(u):
+		case !v.allowedURL(u) || (v.opt.DocumentURL != "" && objc.SendBool(objc.Send(action, selTargetFrame), objc.Sel("isMainFrame")) && !v.opt.documentAllowed(urlString(u))):
 			v.block(u, NavigationBlocked)
 		case objc.SendBool1(action, selRespondsTo, uintptr(selShouldDownload)) && objc.SendBool(action, selShouldDownload):
 			if v.opt.DownloadDir != "" {
@@ -458,6 +471,11 @@ func decideResponse(c *ffi.CB) {
 	policy := uintptr(navAllow)
 	if v := viewOf(objc.ID(c.Int(0)), wk.delDef); v != nil && objc.SendBool(nr, selIsForMainFrame) {
 		resp := objc.Send(nr, selResponse)
+		if v.opt.DocumentURL != "" && !v.opt.documentAllowed(urlString(objc.Send(resp, selURL))) {
+			v.block(objc.Send(resp, selURL), NavigationBlocked)
+			objc.CallBlock(c.Frame(), handler, navCancel)
+			return
+		}
 		download := !objc.SendBool(nr, selCanShowMIME)
 		if !download && objc.SendBool1(resp, selIsKindOfClass, uintptr(clsHTTPResponse)) {
 			v.scratch = objc.AppendUTF8(v.scratch[:0], objc.Send1(resp, selValueForHeader, uintptr(strDisposition)))
@@ -480,7 +498,7 @@ func didFail(c *ffi.CB) {
 	code := int(objc.Send(err, selCode))
 	dom := objc.Send(err, selDomain)
 	if code == nsURLErrorCancelled && objc.SendBool1(dom, selIsEqualString, uintptr(strNSURLErrorDomain)) ||
-		code == webKitFrameInterrupt && objc.SendBool1(dom, selIsEqualString, uintptr(strWebKitErrorDomain)) {
+		(code == webKitFrameInterrupt || code == 204) && objc.SendBool1(dom, selIsEqualString, uintptr(strWebKitErrorDomain)) {
 		return
 	}
 	post(c, LoadFailed, 0, 0)
@@ -521,7 +539,7 @@ func mediaPermission(c *ffi.CB) {
 	}
 	decision := uintptr(permDeny)
 	if v := viewOf(objc.ID(c.Int(0)), wk.delDef); v != nil {
-		if v.opt.Allow&want == want {
+		if typ <= 2 && v.opt.Allow&want == want && v.trustedFrame(objc.ID(c.Int(3)), objc.ID(c.Int(4))) {
 			decision = permGrant
 		} else {
 			v.post(PermissionDenied, want, 0)
@@ -887,6 +905,10 @@ func (v *view) close() {
 	}
 	v.dls = nil
 	v.closed = true
+	if v.opt.Allow&PermDisplay != 0 && v.opt.DocumentURL != "" {
+		cfg := objc.Send(v.wv, objc.Sel("configuration"))
+		objc.Send1(objc.Send(cfg, objc.Sel("userContentController")), objc.Sel("removeScriptMessageHandlerForName:"), uintptr(objc.Str("gnuiDisplaySource")))
+	}
 	objc.Send(v.wv, selStopLoading)
 	for i, p := range wk.paths {
 		if p != 0 {

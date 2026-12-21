@@ -1010,9 +1010,12 @@ func composerField(k *base.Kit, st *ComposerState, label string, look base.Look,
 		}
 		theme.At(c, padL, 0, 0, h)
 		c.NextSize(ui.TextSize(0), ui.Px(h))
+		if rect := c.Rect(ti.Wrap); rect[2] > rect[0] {
+			c.NextMaxSize(max(1, rect[2]-rect[0]-2*padL), 0)
+		}
 		c.NextFont(font)
 		c.NextTextColor(pc)
-		c.BoxKeyed(ui.DrawText|base.Floating, ui.KeyN(ti.WrapKey, 2), base.StrBytes(st.hint))
+		c.BoxKeyed(ui.DrawText|ui.EllipsisOverflowX|base.Floating, ui.KeyN(ti.WrapKey, 2), base.StrBytes(st.hint))
 	}
 	k.EndTextInput(&ti)
 	return ti.Wrap, res, ti

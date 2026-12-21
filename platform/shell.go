@@ -144,6 +144,8 @@ type HostOptions struct {
 	// boxes under it (a page shown in a scrolling document), while sideways
 	// gestures stay the host's (macOS).
 	PassScroll bool
+	// OnTop keeps a floating host above its ordinary siblings.
+	OnTop bool
 }
 
 // HostRegion is where a host is this frame, in physical pixels from the

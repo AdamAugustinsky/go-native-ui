@@ -267,6 +267,15 @@ func hexBytes(c *ui.Context, col uint32) []byte {
 	return f.Bytes()
 }
 
+// HexTint reads a CSS RGB color (three or six hex digits, with an
+// optional #). Invalid colors return the zero Tint.
+func HexTint(s string) Tint {
+	if rgba, ok := parseHex([]byte(s)); ok {
+		return OfRGBA(rgba)
+	}
+	return Tint{}
+}
+
 // parseHex reads "#RRGGBB" or "RRGGBB" (also three digits) as an opaque colour.
 func parseHex(b []byte) (uint32, bool) {
 	if len(b) > 0 && b[0] == '#' {

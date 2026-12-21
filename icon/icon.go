@@ -359,7 +359,7 @@ func (a *Atlas) rasterOne(i int) {
 	*e = entry{}
 	if sp.brand != nil {
 		side := squareSidePx(sp, scale)
-		pix := a.lr.drawBrand(a.scratch, sp.brand.outline, side)
+		pix := a.lr.drawBrand(a.scratch, sp.brand, side)
 		a.scratch = pix[:0]
 		if a.putImage(e, SourceBrand, pix, side, side) {
 			return
