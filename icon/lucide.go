@@ -86,7 +86,7 @@ func lucideIcon(name string) (lucide.Icon, bool) {
 	return ic, ok
 }
 
-// lucideRaster draws Lucide and brand icons into coverage: one per Atlas,
+// lucideRaster draws Lucide icons, brand marks and drawings into coverage: one per Atlas,
 // reused.
 type lucideRaster struct {
 	img     image.Alpha
@@ -97,6 +97,7 @@ type lucideRaster struct {
 	side    int
 	k       float64 // 26.6 grid units to 26.6 pixels
 	fill    bool
+	stroke  bool
 	fillAll bool // Spec.Fill: every element is filled
 }
 
@@ -140,6 +141,7 @@ func (r *lucideRaster) surface(dst []byte, side int) []byte {
 func (r *lucideRaster) Begin(flags byte) {
 	r.path.Clear()
 	r.fill = r.fillAll || flags&lucide.FlagFill != 0
+	r.stroke = flags&lucide.FlagNoStroke == 0
 }
 
 func (r *lucideRaster) Op(op byte, pts [6]int32) {
@@ -165,6 +167,9 @@ func (r *lucideRaster) End() {
 		r.filler.Clear()
 		r.path.AddTo(r.filler)
 		r.filler.Draw()
+	}
+	if !r.stroke {
+		return
 	}
 	r.stroker.Clear()
 	r.path.AddTo(r.stroker)

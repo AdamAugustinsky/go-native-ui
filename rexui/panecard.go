@@ -236,18 +236,10 @@ var PaneHeaderLook = PaneHeaderRecipe{Height: 36, PadL: theme.Space3, PadR: them
 // BeginPaneHeader opens a pane card's title row (Rex's: the title at the
 // leading edge, PaneTitle, and bare symbol actions at the trailing one,
 // PaneAction), a row as wide as the card. Close it with EndPaneHeader.
-func BeginPaneHeader(k *base.Kit, id string) { BeginPaneHeaderHeight(k, id, 0) }
-
-// BeginPaneHeaderHeight is BeginPaneHeader for a row pt points tall (0: the
-// recipe's Height): a header that shares the titlebar's band while a sidebar
-// is hidden, and moves between the two heights as it slides.
-func BeginPaneHeaderHeight(k *base.Kit, id string, pt float32) {
+func BeginPaneHeader(k *base.Kit, id string) {
 	rc := &PaneHeaderLook
-	if pt <= 0 {
-		pt = rc.Height
-	}
 	k.NextWidth(ui.Pct(1))
-	k.NextHeight(k.Fixed(pt))
+	k.NextHeight(k.Fixed(rc.Height))
 	k.NextPadding(rc.PadL, 0, rc.PadR, 0)
 	k.NextGap(rc.Gap)
 	k.NextCross(ui.CrossCenter)

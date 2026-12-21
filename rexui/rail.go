@@ -37,9 +37,11 @@ type RailRecipe struct {
 	Rule  Tint
 	RuleW float32
 	// Badge is the dot at an item's top right corner (RailItemOpts.Badge),
-	// Dot its diameter.
-	Badge Tint
-	Dot   float32
+	// Dot its diameter; BadgeRim rings it in what is behind the item, so that
+	// it reads over an item with a picture (None: no ring).
+	Badge    Tint
+	Dot      float32
+	BadgeRim Tint
 }
 
 // RailLook is the rails' recipe: the list rows' roles (an item is a destination, as a row is),
@@ -49,7 +51,7 @@ var RailLook = RailRecipe{
 	Hover: Of(theme.RowHover), Pressed: Of(theme.RowPressed), Selected: Of(theme.RowSelected),
 	Label: Of(theme.Label2), LabelSelected: Of(theme.Label),
 	Rule: Of(theme.Separator), RuleW: 24,
-	Badge: Of(theme.Accent), Dot: 8,
+	Badge: Of(theme.Accent), Dot: 8, BadgeRim: None,
 }
 
 // RailItemOpts are an item's options, passed by value.
@@ -102,9 +104,35 @@ func RailRule(k *base.Kit) {
 // RailItem builds an item: the icon ic centred on a rounded square, label its accessible name
 // (ui's label rules) and its tooltip unless o.Tip says otherwise. It reports the frame's signal.
 func RailItem(k *base.Kit, ic icon.ID, label string, o RailItemOpts) base.Signal {
+	it := BeginRailItem(k, label, o)
+	if f, disp := k.Icons().Prepare(k.Context(), ic, it.Color); f != 0 {
+		k.Context().NextSize(ui.Pct(1), ui.Pct(1))
+		k.Context().BoxKeyed(f, ui.KeyN(it.press.Key, 1), disp)
+	}
+	return it.End(k)
+}
+
+// RailItemBox is an item BeginRailItem opened; End closes it.
+type RailItemBox struct {
+	// Color is the symbol's colour in the item's state.
+	Color uint32
+
+	press base.Press
+	label string
+	o     RailItemOpts
+}
+
+// BeginRailItem opens an item whose symbol the app builds itself (faces, a picture), centred in
+// it; close it with End.
+//
+//	it := rexui.BeginRailItem(k, "Bots", rexui.RailItemOpts{Selected: here == bots})
+//	… the faces …
+//	if it.End(k).Clicked { here = bots }
+func BeginRailItem(k *base.Kit, label string, o RailItemOpts) RailItemBox {
 	c, r := k.Context(), k.Theme()
 	rc := &RailLook
-	p := k.PressState(label, base.HoverOn)
+	it := RailItemBox{press: k.PressState(label, base.HoverOn), label: label, o: o}
+	p := &it.press
 	var fill uint32
 	switch {
 	case o.Selected:
@@ -114,40 +142,53 @@ func RailItem(k *base.Kit, ic icon.ID, label string, o RailItemOpts) base.Signal
 	case p.Visual.Hot > 0:
 		fill = theme.ColA(rc.Hover.RGBA(r)>>8, float32(rc.Hover.RGBA(r)&0xFF)/255*p.Visual.Hot)
 	}
-	fg := rc.Label.RGBA(r)
+	it.Color = rc.Label.RGBA(r)
 	if o.Selected || p.Visual.Hot > 0 {
-		fg = mix(fg, rc.LabelSelected.RGBA(r), max(p.Visual.Hot, b2f(o.Selected)))
+		it.Color = mix(it.Color, rc.LabelSelected.RGBA(r), max(p.Visual.Hot, b2f(o.Selected)))
 	}
 	side := theme.Snap(k.Pt(rc.Item))
-	radius := k.Pt(rc.Radius)
 	var flags ui.Flags
 	if fill&0xFF != 0 {
 		flags |= ui.DrawBackground
 	}
 	c.NextBG(fill)
-	c.NextRadius(radius)
+	c.NextRadius(k.Pt(rc.Radius))
 	if o.Selected {
 		c.NextSemState(ui.SemSelected)
 	}
-	k.BeginPress(&p, ui.RoleButton, ui.Px(side), ui.Px(side), flags, nil)
-	if f, disp := k.Icons().Prepare(c, ic, fg); f != 0 {
-		c.NextSize(ui.Pct(1), ui.Pct(1))
-		c.BoxKeyed(f, ui.KeyN(p.Key, 1), disp)
-	}
-	if o.Badge {
+	c.NextAxis(ui.AxisX)
+	c.NextJustify(ui.JustifyCenter)
+	c.NextCross(ui.CrossCenter)
+	k.BeginPress(p, ui.RoleButton, ui.Px(side), ui.Px(side), flags, nil)
+	return it
+}
+
+// End closes the item, its dot over what the app built, and reports the frame's signal.
+func (it *RailItemBox) End(k *base.Kit) base.Signal {
+	c, r := k.Context(), k.Theme()
+	rc := &RailLook
+	p := &it.press
+	if it.o.Badge {
 		d := theme.Snap(k.Pt(rc.Dot))
-		c.NextAnchor(ui.AnchorTopRight, k.Pt(6), k.Pt(6))
-		c.NextSize(ui.Px(d), ui.Px(d))
-		c.NextRadius(d / 2)
+		var rim float32
+		flags := ui.DrawBackground | base.Floating
+		if col := rc.BadgeRim.RGBA(r); col&0xFF != 0 {
+			rim = theme.Snap(k.Pt(1.5))
+			c.NextBorder(col, rim)
+			flags |= ui.DrawBorder
+		}
+		c.NextAnchor(ui.AnchorTopRight, k.Pt(6)-rim, k.Pt(6)-rim)
+		c.NextSize(ui.Px(d+2*rim), ui.Px(d+2*rim))
+		c.NextRadius(d/2 + rim)
 		c.NextBG(rc.Badge.RGBA(r))
 		c.NextAuditExempt(ui.AuditCovered.Mask()) // the dot lies over the symbol's corner on purpose
-		c.BoxKeyed(ui.DrawBackground|base.Floating, ui.KeyN(p.Key, 2), nil)
+		c.BoxKeyed(flags, ui.KeyN(p.Key, 2), nil)
 	}
-	k.FocusRing(p.ID, p.Visual, radius)
-	sig := k.EndPress(&p)
-	tip := o.Tip
+	k.FocusRing(p.ID, p.Visual, k.Pt(rc.Radius))
+	sig := k.EndPress(p)
+	tip := it.o.Tip
 	if tip == "" {
-		tip, _ = ui.SplitLabel(label)
+		tip, _ = ui.SplitLabel(it.label)
 	}
 	Tooltip(k, sig.ID, tip)
 	return sig
