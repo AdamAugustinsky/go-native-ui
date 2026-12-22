@@ -43,6 +43,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 
 	"gonativeui/gpu"
@@ -600,7 +601,8 @@ func (a *App) loop() error {
 	if a.bench == nil {
 		FitCollector() // a benchmark counts its own collections
 	}
-	defer a.inspectStart()() // the agent bridge, with GNUI_INSPECT set in a development build (bridge_dev.go)
+	os.Unsetenv("MallocLargeCache") // gnui package's, for this process alone: not for the programs it starts
+	defer a.inspectStart()()        // the agent bridge, with GNUI_INSPECT set in a development build (bridge_dev.go)
 	for !a.done {
 		if err := a.loopTurn(); err != nil {
 			return err

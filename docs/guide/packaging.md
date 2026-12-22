@@ -186,6 +186,10 @@ What is in the result:
 - **A release build.** `-tags gnui_release` leaves out the debug overlay, its Debug
   menu, its chords and the inspector. A plain `go build` and `gnui run` stay
   development builds.
+- **Memory:** `Info.plist`'s `LSEnvironment` has macOS give back the large
+  blocks its libraries free (`MallocLargeCache=0`), where they would stay in
+  the app's footprint. It holds for an app that the Finder, the Dock or `open`
+  starts, not for its executable run from a shell.
 - **`Info.plist`,** the `.icns` made from `icon`, the resources, the nested
   frameworks signed inside out, the generated entitlements, and the launch agents of
   `loginAgents` in `Contents/Library/LaunchAgents`.
