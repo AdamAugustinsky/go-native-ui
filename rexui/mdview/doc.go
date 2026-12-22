@@ -2,11 +2,10 @@
 // markdown.Doc; CodeBlock, a block of code highlighted by package highlight
 // on a worker; and CodeLine, one row of a long file in a virtual list (the
 // phase 8 plan's D75). It is rexui's, on rexui's tints, strings and
-// controls, and a package of its own because the linker keeps goldmark's,
-// chroma's and its regexp engine's package-level data in any program that
-// imports them (1.0–1.2 MB stripped on the gallery and the notes example):
-// an app that shows no Markdown or code imports rexui alone and does not pay
-// for them.
+// controls, and a package of its own because the linker keeps goldmark's and
+// the highlighter's package-level data in any program that imports them: an
+// app that shows no Markdown or code imports rexui alone and does not pay for
+// them.
 //
 //	view := &mdview.MarkdownView{} // one per window
 //	sig := mdview.Markdown(k, ui.KeyN(c.ParentKey(), id), doc, mdview.MarkdownOpts{Item: id, View: view})

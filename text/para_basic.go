@@ -3,6 +3,8 @@ package text
 import (
 	"math"
 	"unicode/utf8"
+
+	"gonativeui/internal/slab"
 )
 
 // The basic paragraph layout: lines broken at the opportunities of UAX #14
@@ -101,15 +103,16 @@ func (l *BasicLayouter) reserve(b ParaBudget, declare bool) {
 		return
 	}
 	sc := scratchFor(b)
-	l.b.reserve(sc.glyphs, sc.lines)
-	grow(&l.brk, sc.bytes+1)
-	grow(&l.ends, sc.bytes+1)
+	mem := l.cache.mem
+	l.b.reserve(mem, sc.glyphs, sc.lines)
+	slab.Extend(mem, &l.brk, sc.bytes+1, 0)
+	slab.Extend(mem, &l.ends, sc.bytes+1, 0)
 	l.lb.reserve(sc.bytes)
-	grow(&l.runs, sc.runs)
-	grow(&l.meas, sc.runs)
-	grow(&l.mx, sc.inGlyphs)
-	grow(&l.ms, sc.bytes+sc.runs)
-	l.carets.reserve(sc.bytes, sc.inGlyphs)
+	slab.Extend(mem, &l.runs, sc.runs, 0)
+	slab.Extend(mem, &l.meas, sc.runs, 0)
+	slab.Extend(mem, &l.mx, sc.inGlyphs, 0)
+	slab.Extend(mem, &l.ms, sc.bytes+sc.runs, 0)
+	l.carets.reserve(mem, sc.bytes, sc.inGlyphs)
 }
 
 // maxScratch caps the scratch a Reserve call sizes for one string, in bytes;

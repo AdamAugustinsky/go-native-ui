@@ -44,7 +44,7 @@ func appKitLayout(t *testing.T, s *System, str string, base FontDesc, spans []ak
 	pool := s.poolPush()
 	defer s.poolPop(pool)
 	fr := s.fr
-	u16 := indexUTF16Into(nil, []byte(str))
+	u16 := indexUTF16Into(nil, []byte(str), 0)
 	u16Of := func(off int) int {
 		for i, b := range u16 {
 			if int(b) >= off {

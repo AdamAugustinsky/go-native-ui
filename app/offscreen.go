@@ -73,6 +73,10 @@ func NewOffscreen(cfg Config, wPx, hPx int, scale float32, b Builder) (*Offscree
 	return o, nil
 }
 
+// Clipboard is what the app last copied: an Offscreen has a clipboard of its
+// own, and leaves the user's alone.
+func (o *Offscreen) Clipboard() []byte { return o.clip }
+
 // Frame runs the Scripter (if any) and one build and renders the frame. The
 // returned image is reused by the next call. more is false once the script
 // has ended (that frame is still rendered, without input).

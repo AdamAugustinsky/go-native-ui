@@ -384,13 +384,21 @@ func (m *mwText) measure(other *mwText, done func(mallocs, frames uint64)) {
 	m.other, m.done = other, done
 }
 
+// collect starts a window at a fresh collection. What Run fits to the collector
+// (internal/heaptrim) allocates once after each, on the runtime's goroutine:
+// that is not a frame's, so it goes first.
+func (m *mwText) collect() {
+	runtime.GC()
+	time.Sleep(20 * time.Millisecond)
+	runtime.ReadMemStats(&m.m0)
+}
+
 func (m *mwText) step() {
 	const warm, span, tries = 240, 300, 5
 	m.frame++
 	switch {
 	case m.frame == warm:
-		runtime.GC()
-		runtime.ReadMemStats(&m.m0)
+		m.collect()
 		m.from, m.others0 = m.frame, m.other.builds.Load()
 	case m.frame > warm && (m.frame-warm)%span == 0:
 		runtime.ReadMemStats(&m.m1)
@@ -408,8 +416,7 @@ func (m *mwText) step() {
 			done(m.bestMallocs, uint64(m.best))
 			return
 		}
-		runtime.GC()
-		runtime.ReadMemStats(&m.m0)
+		m.collect()
 		m.from, m.others0 = m.frame, m.other.builds.Load()
 	}
 }

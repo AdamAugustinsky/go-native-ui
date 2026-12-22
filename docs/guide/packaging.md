@@ -175,10 +175,21 @@ What is in the result:
 
 - **An arm64 executable.** macOS means Apple silicon (D55): there is no universal
   binary, and a build for darwin/amd64 stops with an error that names the decision.
-  The binary is built with `-trimpath -ldflags "-s -w"`.
+  The binary is built with `-trimpath -ldflags "-s -w"`. Its pointers are then rewritten as
+  chained fixups (`internal/fixchain`), before signing: the pages of Go's type
+  data stay clean instead of being charged to the process, 3 MB in a large app.
+- **Compiled for its frames.** The compiler gets a profile of the framework's own
+  frames (`-pgo`, `cmd/gnui/frames.pgo`), which takes 2 to 4 % of the instructions off
+  a frame. The first release build compiles every package again. An app with a
+  `default.pgo` of its own in its main package is built with that one instead, and
+  `GOFLAGS=-pgo=off` builds without. `tools/pgo.sh` renews the profile.
 - **A release build.** `-tags gnui_release` leaves out the debug overlay, its Debug
   menu, its chords and the inspector. A plain `go build` and `gnui run` stay
   development builds.
+- **Memory:** `Info.plist`'s `LSEnvironment` has macOS give back the large
+  blocks its libraries free (`MallocLargeCache=0`), where they would stay in
+  the app's footprint. It holds for an app that the Finder, the Dock or `open`
+  starts, not for its executable run from a shell.
 - **`Info.plist`,** the `.icns` made from `icon`, the resources, the nested
   frameworks signed inside out, the generated entitlements, and the launch agents of
   `loginAgents` in `Contents/Library/LaunchAgents`.

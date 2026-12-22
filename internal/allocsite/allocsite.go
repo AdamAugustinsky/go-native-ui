@@ -9,6 +9,12 @@
 // GC), so the allocations between two such snapshots are their difference.
 // Profiling does not allocate on the heap (the runtime keeps its buckets in
 // persistent memory), so it leaves ReadMemStats deltas exact.
+//
+// The linker turns the runtime's memory profiler off in a program that cannot
+// reach runtime.MemProfile. Package app has the gates in its loop and is in
+// every app, so it calls Link where a benchmark starts and EnableLinked in the
+// loop: otherwise every app would sample its allocations, for about 0.5 MB of
+// footprint, for a benchmark it does not have.
 package allocsite
 
 import (
@@ -19,10 +25,23 @@ import (
 	"strings"
 )
 
+var memProfile func(p []runtime.MemProfileRecord, inuseZero bool) (n int, ok bool)
+
+// Link makes the program one that can profile its allocations. A path that
+// every app has must not reach it.
+func Link() { memProfile = runtime.MemProfile }
+
 // Enable profiles every allocation from now on and returns a function that
 // restores the previous rate. With a rate of 1 every allocation is recorded
 // at once, so it may be called at any point of a run.
 func Enable() (restore func()) {
+	Link()
+	return EnableLinked()
+}
+
+// EnableLinked is Enable for code that is in every app: whoever started the
+// measuring has called Link.
+func EnableLinked() (restore func()) {
 	old := runtime.MemProfileRate
 	runtime.MemProfileRate = 1
 	return func() { runtime.MemProfileRate = old }
@@ -39,7 +58,7 @@ type Snapshot struct {
 // the storage is made then.
 func (s *Snapshot) Take() {
 	for {
-		n, ok := runtime.MemProfile(s.recs, true)
+		n, ok := memProfile(s.recs, true)
 		if ok {
 			s.n = n
 			return
@@ -153,7 +172,8 @@ func classify(pcs []uintptr) (s Site, own bool) {
 		}
 	}
 	switch {
-	case s.Func == "" || pkgOf(s.Func) == "runtime" || strings.HasPrefix(s.Func, "internal/runtime/"):
+	case s.Func == "" || pkgOf(s.Func) == "runtime" || strings.HasPrefix(s.Func, "internal/runtime/"),
+		strings.HasPrefix(s.Func, "gonativeui/internal/heaptrim."): // the collector's: once a collection
 		s.Class = Runtime
 	case ours:
 		s.Class = Ours

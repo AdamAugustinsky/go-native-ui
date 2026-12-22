@@ -405,3 +405,35 @@ func TestVListItemFixedXStaysPutSideways(t *testing.T) {
 		t.Errorf("%v allocations per frame", n)
 	}
 }
+
+// TestVListPrependWhileScrolling: an older page that comes while the wheel
+// turns, or while its glide runs out, changes nothing of what is seen: the
+// list scrolls on as one that held the page from the start.
+func TestVListPrependWhileScrolling(t *testing.T) {
+	const page = 100
+	for _, turns := range []int{3, 60} { // the glide alone; the wheel turning on past the page
+		whole, paged := newVT(t, 0, VListOpts{}), newVT(t, 0, VListOpts{})
+		whole.st.Append(seq(1, page+40))
+		paged.st.Append(seq(1+page, 40))
+		whole.scrollTo(page+20, 0)
+		paged.scrollTo(20, 0)
+		for f := range turns + 60 {
+			for _, h := range []*vt{whole, paged} {
+				if f < turns {
+					h.in.ScrollY = 1
+				}
+				if f == 4 && h == paged {
+					h.edit = func() { h.st.Prepend(seq(1, page)) }
+				}
+				h.frame()
+			}
+			id, y := whole.top()
+			if gid, gy := paged.top(); gid != id || math.Abs(float64(gy-y)) > 0.5 {
+				t.Fatalf("%d turns, frame %d: item %d at %v; with the page from the start, %d at %v", turns, f, gid, gy, id, y)
+			}
+		}
+		if id, _ := whole.top(); turns > 3 && id > page {
+			t.Fatalf("the wheel only reached item %d", id)
+		}
+	}
+}

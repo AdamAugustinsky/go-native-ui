@@ -126,6 +126,7 @@ func (w *Window) Activate() {
 func (w *Window) Hide() {
 	objc.Send1(w.win, selOrderOut, 0)
 	w.unlinkHidden()
+	w.trimHidden()
 	// AppKit reports an occlusion change only when the state changes: a
 	// window it never reported (opened covered, or on an asleep display) is
 	// ordered out with no event, and its app drew on, unpaced, without

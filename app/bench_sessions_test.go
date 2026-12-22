@@ -4,9 +4,14 @@ import (
 	"strings"
 	"testing"
 
+	"gonativeui/internal/allocsite"
 	"gonativeui/platform"
 	"gonativeui/ui"
 )
+
+// These tests make a benchRun of their own, without the RunBench or NewSim
+// that links the memory profiler.
+func init() { allocsite.Link() }
 
 // cycler is a CycleAligned session of n frames.
 type cycler struct{ n, frame int }

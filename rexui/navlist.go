@@ -215,6 +215,10 @@ type NavListOpts struct {
 	// ClickActivates makes a click on a row activate it (NavSignal.Activated),
 	// as in a palette; otherwise a click selects and a double click activates.
 	ClickActivates bool
+	// Version lets Shown leave the rows out of view out of the frame: it
+	// changes whenever a row may have changed its height or its name, or the
+	// rows their order (base.ListNav.BeginRows). 0 builds every row.
+	Version uint64
 }
 
 // NavList is an open list of rows of any height that the keyboard moves
@@ -294,8 +298,26 @@ func BeginNavList(k *base.Kit, label string, nav *base.ListNav, rows int, o NavL
 	c.NextAxis(ui.AxisY)
 	c.NextGap(pt(sc, o.Gap))
 	c.NextPadding(pt(sc, o.Pad[0]), pt(sc, o.Pad[1]), pt(sc, o.Pad[2]), pt(sc, o.Pad[3]))
-	c.Push(c.BoxKeyed(0, ui.KeyN(key, 1), nil))
+	col := c.BoxKeyed(0, ui.KeyN(key, 1), nil)
+	c.Push(col)
+	nav.BeginRows(k, col, o.Version, pt(sc, o.Gap), pt(sc, o.Pad[1]))
 	return l
+}
+
+// Shown reports whether row r is to be built: with NavListOpts.Version, a row
+// out of view is not, and costs next to nothing. Ask it of every row in order,
+// headers too, and build all of a shown row before asking of the next; room
+// under the last row is Pad's.
+//
+//	for i := range v.rows {
+//		if !l.Shown(i) {
+//			continue
+//		}
+//		…
+//	}
+func (l *NavList) Shown(r int) bool {
+	l.EndRow()
+	return l.nav.Shown(l.k, r)
 }
 
 // Row starts row r (one of the rows BeginNavList was given) with the label,
@@ -378,6 +400,7 @@ func (l *NavList) Key() ui.Key { return l.key }
 // what its frame did.
 func EndNavList(k *base.Kit, l *NavList) base.NavSignal {
 	l.EndRow()
+	l.nav.EndRows(k)
 	c := k.Context()
 	c.Pop()
 	k.CloseScrollContent(&l.view)

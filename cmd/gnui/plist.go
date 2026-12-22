@@ -126,6 +126,13 @@ func infoPlist(c *Config, dev bool) map[string]any {
 		"LSMinimumSystemVersion":        c.MinimumSystem,
 		"NSHighResolutionCapable":       true,
 		"NSPrincipalClass":              "NSApplication",
+		// The C allocator keeps large blocks its callers free, for the next
+		// time and in the app's footprint: what ImageIO and CoreText used in a
+		// burst, 13 to 32 MB after a conversation with pictures. With 0 it
+		// gives them back. (malloc_zone_pressure_relief frees none of it on
+		// macOS 27.) app.Run takes it out of the environment of what the app
+		// itself starts.
+		"LSEnvironment": map[string]string{"MallocLargeCache": "0"},
 	}
 	if c.Icon != "" {
 		d["CFBundleIconFile"] = "AppIcon"

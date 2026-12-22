@@ -99,7 +99,6 @@ func (s *scene) run() {
 	}
 	el := time.Since(t0)
 	runtime.ReadMemStats(&m1)
-	must(len(s.presses) == 1000, "%d of 1000 presses delivered", len(s.presses))
 	own := int64(0)
 	if d := m1.Mallocs - m0.Mallocs; d != 0 {
 		runtime.GC()
@@ -111,6 +110,7 @@ func (s *scene) run() {
 		fmt.Printf("%d allocations in the process over the presses:\n%s", d, b.String())
 	}
 	restore()
+	must(len(s.presses) == 1000, "%d of 1000 presses delivered", len(s.presses))
 	childapp.Say("mallocs_per_press=%.3f ns_per_press=%d", float64(own)/1000, el.Nanoseconds()/1000)
 
 	// A new chord for an ID releases the old one; Unregister releases it.

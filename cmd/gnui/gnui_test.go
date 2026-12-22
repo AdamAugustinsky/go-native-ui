@@ -207,6 +207,9 @@ func TestInfoPlistContent(t *testing.T) {
 			m["LSUIElement"] != true || m["GnuiTestNumber"] != float64(7) || m["NSHighResolutionCapable"] != true {
 			t.Errorf("dev=%v: Info.plist = %v", dev, m)
 		}
+		if env, _ := m["LSEnvironment"].(map[string]any); env["MallocLargeCache"] != "0" {
+			t.Errorf("dev=%v: LSEnvironment = %v", dev, m["LSEnvironment"])
+		}
 		urls := m["CFBundleURLTypes"].([]any)[0].(map[string]any)
 		if urls["CFBundleURLSchemes"].([]any)[0] != "gnui-hello" {
 			t.Errorf("URL types: %v", urls)

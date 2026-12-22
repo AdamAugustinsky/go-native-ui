@@ -209,3 +209,42 @@ func TestHighlightAliasesAgeIndependentlyAndTokensHaveAByteLimit(t *testing.T) {
 		t.Fatal("oversized token result exceeded retained byte budget")
 	}
 }
+
+// TestFullTablesDropTheLeastRecentlyUsed: a block drawn all along keeps its
+// tokens and scroll state while more blocks than the tables hold come and go,
+// and the block used longest ago goes first.
+func TestFullTablesDropTheLeastRecentlyUsed(t *testing.T) {
+	p := pausedHighlights()
+	v := MarkdownView{hl: highlighter{pool: p}}
+	defer v.Close()
+	c := ui.New(nil)
+	src := func(i int) []byte { return fmt.Appendf(nil, "var a = %d", i) }
+	use := func(i int) {
+		v.Tokens(c, ui.Key(i), highlight.Go, src(i))
+		if a := v.hl.byBlock[ui.Key(i)]; a.want != nil && !a.want.ready.Load() {
+			completeHighlight(p, a.want)
+		}
+		v.source(c, ui.Key(i), src(i))
+	}
+	use(1)
+	state := v.scroll[1]
+	kept := v.hl.byBlock[1].want
+	for i := 2; i <= 3*maxEntries; i++ {
+		use(i)
+		use(1)
+	}
+	if v.hl.byBlock[1].want != kept || len(v.Tokens(c, 1, highlight.Go, src(1))) == 0 || v.scroll[1] != state {
+		t.Error("the block in use lost its tokens or its scroll state")
+	}
+	first := 2*maxEntries + 2 // the oldest of the last maxEntries-1, besides block 1
+	for i := 2; i <= 3*maxEntries; i++ {
+		_, a := v.hl.byBlock[ui.Key(i)]
+		_, s := v.scroll[ui.Key(i)]
+		if a != (i >= first) || s != (i >= first) {
+			t.Fatalf("block %d: alias kept %v, state kept %v, want %v", i, a, s, i >= first)
+		}
+	}
+	if n, m := v.hl.blocks.Len(), v.hl.sources.Len(); n != len(v.hl.byBlock) || m != len(v.hl.byHash) || v.blocks.Len() != len(v.scroll) {
+		t.Errorf("lists of %d, %d and %d for maps of %d, %d and %d", n, m, v.blocks.Len(), len(v.hl.byBlock), len(v.hl.byHash), len(v.scroll))
+	}
+}

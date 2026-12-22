@@ -30,7 +30,7 @@ func (r *ShapedRun) Close() {
 }
 
 func (r *ShapedRun) reserve(n int) {
-	r.slabs.grow(n, n, n, n)
+	r.slabs.grow(nil, n, n, n, n)
 	grow(&r.mapped, n)
 	if cap(r.faces) < 8 {
 		r.faces = make([]shapedFace, 0, 8)

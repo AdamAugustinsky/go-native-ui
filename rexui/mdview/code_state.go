@@ -2,6 +2,7 @@ package mdview
 
 import (
 	"bytes"
+	"container/list"
 	"hash/maphash"
 	"math"
 
@@ -18,48 +19,44 @@ type codeState struct {
 	made                   bool
 	offsets                []uint32
 	stride, lines, columns int
+	key                    ui.Key
+	use                    *list.Element // in MarkdownView.blocks
 }
 
 func (v *MarkdownView) blockState(c *ui.Context, key ui.Key) *codeState {
 	if v.scroll == nil {
-		v.scroll = make(map[ui.Key]*codeState)
+		v.scroll, v.blocks = make(map[ui.Key]*codeState), list.New()
 		v.seed = maphash.MakeSeed()
 	}
 	if st := v.scroll[key]; st != nil {
 		st.seen = c.Frame()
+		v.blocks.MoveToBack(st.use)
 		return st
 	}
 	if len(v.scroll) >= maxEntries {
-		for k, st := range v.scroll {
-			if c.Frame()-st.seen > 120 {
-				v.layoutBytes -= cap(st.offsets) * 4
-				delete(v.scroll, k)
-			}
+		for el := v.blocks.Front(); el != nil && c.Frame()-el.Value.(*codeState).seen > 120; el = v.blocks.Front() {
+			v.dropLayout(0)
 		}
 		if len(v.scroll) >= maxEntries {
-			v.dropLayout(c.Frame(), 0)
+			v.dropLayout(0)
 		}
 	}
-	st := &codeState{seen: c.Frame()}
+	st := &codeState{seen: c.Frame(), key: key}
+	st.use = v.blocks.PushBack(st)
 	v.scroll[key] = st
 	return st
 }
 
-// dropLayout removes the oldest block other than keep.
-func (v *MarkdownView) dropLayout(frame uint32, keep ui.Key) {
-	var oldest ui.Key
-	age := uint32(0)
-	found := false
-	for k, st := range v.scroll {
-		if k != keep {
-			if d := frame - st.seen; !found || d > age || d == age && k < oldest {
-				oldest, age, found = k, d, true
-			}
-		}
+// dropLayout removes the block least lately used, other than keep.
+func (v *MarkdownView) dropLayout(keep ui.Key) {
+	el := v.blocks.Front()
+	if el != nil && el.Value.(*codeState).key == keep {
+		el = el.Next()
 	}
-	if found {
-		v.layoutBytes -= cap(v.scroll[oldest].offsets) * 4
-		delete(v.scroll, oldest)
+	if el != nil {
+		st := v.blocks.Remove(el).(*codeState)
+		v.layoutBytes -= cap(st.offsets) * 4
+		delete(v.scroll, st.key)
 	}
 }
 
@@ -83,7 +80,7 @@ func (v *MarkdownView) source(c *ui.Context, key ui.Key, src []byte) *codeState 
 		v.layoutBytes -= cap(st.offsets) * 4
 		st.offsets = nil
 		for v.layoutBytes+n*4 > maxLayoutBytes {
-			v.dropLayout(c.Frame(), key)
+			v.dropLayout(key)
 		}
 		st.offsets = make([]uint32, n)
 		v.layoutBytes += cap(st.offsets) * 4

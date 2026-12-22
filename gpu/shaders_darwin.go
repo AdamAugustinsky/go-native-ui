@@ -30,10 +30,22 @@ struct Quad {
 	uint          tex;
 };
 
+// The continuous corner's shape (crect_sdf).
+#define CORNER_REACH 1.52
+#define CORNER_N 3.3
+
 struct VOut {
 	float4 pos [[position]];
 	uint   inst [[flat]];
+	float4 inner [[flat]]; // x0, y0, x1, y1: see INNER_EDGE
 };
+
+// Between inner.xy and inner.zw every coverage of the quad (its shape, clip
+// and fade) is exactly 1: the fragment stage skips them there, which is most
+// pixels of a window (GPU time of a frame of the gallery: 0.55 to 0.31 ms).
+// That holds from half a pixel inside each edge; the margin keeps the test
+// clear of rounding. A shadow has no such part here (rrect_shadow has its own).
+#define INNER_EDGE 0.51
 
 // The YUV conversion of the run's texture (external_darwin.go, yuvRun):
 // rgb = (dot(r, v), dot(g, v), dot(b, v)) for v = (y, cb, cr, 1); planes is
@@ -75,6 +87,15 @@ vertex VOut vs_main(uint vid [[vertex_id]],
 	VOut o;
 	o.pos = float4(p / viewport * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
 	o.inst = iid;
+	float edge = max(max(radii.x, radii.y), max(radii.z, radii.w));
+	if (mode == 0u && (quads[iid].tex & 1u) != 0u) { edge *= CORNER_REACH; }
+	edge = max(edge, quads[iid].border) + INNER_EDGE;
+	lo = rect.xy + edge;
+	hi = rect.zw - edge;
+	if (any(clip != 0.0)) { lo = max(lo, clip.xy + INNER_EDGE); hi = min(hi, clip.zw - INNER_EDGE); }
+	if (any(fadeX != 0.0)) { hi.x = min(hi.x, fadeX.x - INNER_EDGE); }
+	if (mode > 2u || (mode == 0u && soft > 0.0)) { hi = lo - 1.0; } // none
+	o.inner = float4(lo, hi);
 	return o;
 }
 
@@ -104,9 +125,6 @@ static float rrect_sdf(float2 p, float4 rect, float4 radii) {
 // constants must match). The distance is the norm's first-order estimate,
 // (f - 1) / |grad f|, exact on the straight edges and good to a fraction of
 // a pixel at the edge of the shape, where it is used.
-#define CORNER_REACH 1.52
-#define CORNER_N 3.3
-
 static float crect_sdf(float2 p, float4 rect, float4 radii) {
 	float2 c = (rect.xy + rect.zw) * 0.5;
 	float2 h = (rect.zw - rect.xy) * 0.5;
@@ -209,15 +227,9 @@ fragment float4 fs_main(VOut in [[stage_in]],
                         array<texture2d<float>, 8> texs [[texture(3)]],
                         sampler smp [[sampler(0)]]) {
 	float4 rect = quads[in.inst].rect;
-	float4 clip = quads[in.inst].clip;
-	float4 uv = quads[in.inst].uv;
-	float4 radii = quads[in.inst].radii;
-	float2 fadeX = quads[in.inst].fadeX;
-	float border = quads[in.inst].border;
-	float soft = quads[in.inst].soft;
 	uint mode = quads[in.inst].mode;
-	bool continuous = mode == 0u && (quads[in.inst].tex & 1u) != 0u; // ShapeContinuous
 	float2 p = in.pos.xy;
+	bool inside = all(p >= in.inner.xy) && all(p <= in.inner.zw);
 
 	// Four-corner colour, interpolated premultiplied.
 	float2 size = max(rect.zw - rect.xy, 1e-3);
@@ -233,6 +245,17 @@ fragment float4 fs_main(VOut in [[stage_in]],
 		float4 cBR = premul(unpack_rgba(cw.w));
 		col = mix(mix(cTL, cTR, t.x), mix(cBL, cBR, t.x), t.y);
 	}
+	if (inside && mode == 0u) {
+		return col;
+	}
+
+	float4 clip = quads[in.inst].clip;
+	float4 uv = quads[in.inst].uv;
+	float4 radii = quads[in.inst].radii;
+	float2 fadeX = quads[in.inst].fadeX;
+	float border = quads[in.inst].border;
+	float soft = quads[in.inst].soft;
+	bool continuous = mode == 0u && (quads[in.inst].tex & 1u) != 0u; // ShapeContinuous
 
 	float4 res;
 	if (mode == 0u) {
@@ -256,7 +279,7 @@ fragment float4 fs_main(VOut in [[stage_in]],
 		res = col * clamp(0.5 - sd, 0.0, 1.0);
 	} else {
 		float cov = 1.0;
-		if (any(radii > 0.0)) {
+		if (!inside && any(radii > 0.0)) {
 			cov = clamp(0.5 - rrect_sdf(p, rect, radii), 0.0, 1.0);
 		}
 		float2 texel = uv.xy + (p - rect.xy) * ((uv.zw - uv.xy) / size);
@@ -282,6 +305,9 @@ fragment float4 fs_main(VOut in [[stage_in]],
 		res = (mode == 1u ? col * s.r : mode == 3u ? float4(s.rgb, 1.0) * a : s * col.a) * cov;
 	}
 
+	if (inside) {
+		return res;
+	}
 	if (any(clip != 0.0)) {
 		float2 a = clamp(p - clip.xy + 0.5, 0.0, 1.0);
 		float2 b = clamp(clip.zw - p + 0.5, 0.0, 1.0);

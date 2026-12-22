@@ -90,7 +90,7 @@ func NewTextArea(w *platform.Window, s TextAreaSetup) (*TextAreaState, error) {
 	}
 	st.buf.Max = max
 	if w == nil {
-		st.buf.Reserve(max)
+		st.buf.Reserve(typedRoom)
 		return st, nil
 	}
 	rc := &TextAreaLook
@@ -100,13 +100,13 @@ func NewTextArea(w *platform.Window, s TextAreaSetup) (*TextAreaState, error) {
 		InsetX: rc.InsetX - textViewPad, InsetY: rc.InsetY,
 	})
 	if err != nil {
-		st.buf.Reserve(max)
+		st.buf.Reserve(typedRoom)
 		if errors.Is(err, errors.ErrUnsupported) {
 			return st, nil
 		}
 		return st, err
 	}
-	ed.Reserve(max)
+	ed.Reserve(min(max, typedRoom))
 	st.ed = ed
 	return st, nil
 }

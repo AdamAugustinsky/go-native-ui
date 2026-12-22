@@ -3,6 +3,8 @@ package text
 import (
 	"bytes"
 	"math"
+
+	"gonativeui/internal/slab"
 )
 
 // paraEnt is one cached paragraph layout. Offsets index the slabs it is in.
@@ -49,17 +51,13 @@ func (b *paraBuild) reset() {
 
 // reserve sizes the build buffers for a paragraph of up to glyphs glyphs and
 // lines lines.
-func (b *paraBuild) reserve(glyphs, lines int) {
-	if cap(b.glyphs) < glyphs {
-		b.glyphs = make([]uint16, 0, glyphs)
-		b.xs = make([]float32, 0, glyphs)
-		b.faces = make([]FaceID, 0, glyphs)
-		b.clus = make([]uint32, 0, glyphs)
-		b.spanOf = make([]uint16, 0, glyphs)
-	}
-	if cap(b.lines) < lines {
-		b.lines = make([]Line, 0, lines)
-	}
+func (b *paraBuild) reserve(mem *slab.Arena, glyphs, lines int) {
+	slab.Extend(mem, &b.glyphs, glyphs, 0)
+	slab.Extend(mem, &b.xs, glyphs, 0)
+	slab.Extend(mem, &b.faces, glyphs, 0)
+	slab.Extend(mem, &b.clus, glyphs, 0)
+	slab.Extend(mem, &b.spanOf, glyphs, 0)
+	slab.Extend(mem, &b.lines, lines, 0)
 }
 
 // ParaBudget is how much a paragraph cache holds (see ReserveParas): a number
@@ -164,19 +162,20 @@ func (s *paraSlabs) truncate() {
 }
 
 // reserve gives the slabs room for b.
-func (s *paraSlabs) reserve(b ParaBudget) {
-	grow(&s.text, b.Text)
-	grow(&s.spans, b.Spans)
-	grow(&s.fonts, b.Fonts)
-	grow(&s.lines, b.Lines)
-	grow(&s.glyphs, b.Glyphs)
-	grow(&s.xs, b.Glyphs)
-	grow(&s.faces, b.Glyphs)
-	grow(&s.clus, b.Glyphs)
-	grow(&s.spanOf, b.Glyphs)
-	grow(&s.carets, b.Lines)
-	grow(&s.groups, b.Glyphs)
-	grow(&s.stops, b.Text+b.Lines)
+func (s *paraSlabs) reserve(mem *slab.Arena, b ParaBudget) {
+	m := &maxParaBudget
+	slab.Extend(mem, &s.text, b.Text, m.Text)
+	slab.Extend(mem, &s.spans, b.Spans, m.Spans)
+	slab.Extend(mem, &s.fonts, b.Fonts, m.Fonts)
+	slab.Extend(mem, &s.lines, b.Lines, m.Lines)
+	slab.Extend(mem, &s.glyphs, b.Glyphs, m.Glyphs)
+	slab.Extend(mem, &s.xs, b.Glyphs, m.Glyphs)
+	slab.Extend(mem, &s.faces, b.Glyphs, m.Glyphs)
+	slab.Extend(mem, &s.clus, b.Glyphs, m.Glyphs)
+	slab.Extend(mem, &s.spanOf, b.Glyphs, m.Glyphs)
+	slab.Extend(mem, &s.carets, b.Lines, m.Lines)
+	slab.Extend(mem, &s.groups, b.Glyphs, m.Glyphs)
+	slab.Extend(mem, &s.stops, b.Text+b.Lines, m.Text+m.Lines)
 }
 
 // grow gives s a capacity of at least n, keeping its elements.
@@ -215,8 +214,8 @@ func (s *paraSlabs) matches(e *paraEnt, p *Para, h uint64) bool {
 	return e.hash == h && int(e.textLen) == len(p.Text) && e.width == p.Width && e.lineH == p.LineHeight &&
 		e.dir == p.Dir && e.ellipsis == p.Ellipsis && e.maxLines == int32(p.MaxLines) &&
 		bytes.Equal(s.text[e.textOff:e.textOff+e.textLen], p.Text) &&
-		sameSpans(s.spans[e.spanOff:e.spanOff+e.spanN], p.Spans) &&
-		sameFonts(s.fonts[e.fontOff:e.fontOff+e.fontN], p.Fonts)
+		bytes.Equal(keyBytes(s.spans[e.spanOff:e.spanOff+e.spanN]), keyBytes(p.Spans)) &&
+		bytes.Equal(keyBytes(s.fonts[e.fontOff:e.fontOff+e.fontN]), keyBytes(p.Fonts))
 }
 
 func (s *paraSlabs) view(e *paraEnt) ParaView {
@@ -260,7 +259,8 @@ func (s *paraSlabs) view(e *paraEnt) ParaView {
 // evicted had it been in the cache), or when a layout less than half its size
 // replaces it.
 type paraCache struct {
-	table    []int32 // 0 = empty, else index into ents + 1
+	mem      *slab.Arena // where reserved storage lives; nil for the Go heap
+	table    []int32     // 0 = empty, else index into ents + 1
 	ents     []paraEnt
 	slabs    paraSlabs
 	gen      uint32
@@ -298,10 +298,10 @@ func (c *paraCache) reserve(b ParaBudget, declare bool) bool {
 	if len(c.ents) > 0 && !c.within(0, 0, 0, 0, 0, 0) {
 		c.drop()
 	}
-	grow(&c.ents, b.Paras)
-	c.slabs.reserve(b)
+	slab.Extend(c.mem, &c.ents, b.Paras, MaxCachedParas)
+	c.slabs.reserve(c.mem, b)
 	sc := scratchFor(b)
-	c.carets.reserve(sc.bytes, sc.glyphs)
+	c.carets.reserve(c.mem, sc.bytes, sc.glyphs)
 	// insert grows the table when entries*2 > len(table).
 	size := len(c.table)
 	for size < b.Paras*2 {

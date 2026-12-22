@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"gonativeui/markdown"
@@ -352,4 +354,29 @@ func TestImages(t *testing.T) {
 	if got := d.Images(&d.Blocks[2], nil); len(got) != 0 || d.Links[len(d.Links)-1].Image {
 		t.Errorf("a link is an image")
 	}
+}
+
+// TestParallel parses on several goroutines at once: Parsers share goldmark's
+// tables.
+func TestParallel(t *testing.T) {
+	srcs := []string{"# a\n\n- [x] b https://c.d\n", "| a | b |\n|--|:-:|\n| ~~c~~ | *d* |\n", "```go\nx\n```\n> [e](f \"g\")\n"}
+	want := make([]markdown.Doc, len(srcs))
+	for i, s := range srcs {
+		var p markdown.Parser
+		p.Parse([]byte(s)).CopyTo(&want[i])
+	}
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			var p markdown.Parser
+			for i := range 200 {
+				k := (g + i) % len(srcs)
+				if d := p.Parse([]byte(srcs[k])); !reflect.DeepEqual(d.Blocks, want[k].Blocks) || !bytes.Equal(d.Text, want[k].Text) {
+					t.Errorf("parse of %q differs", srcs[k])
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
 }

@@ -14,3 +14,4 @@ func (a *App) encodeFrame() bool {
 
 func (a *App) checkDamage()   {}
 func (a *App) releaseDamage() {}
+func (a *App) keepList()      {}

@@ -431,10 +431,13 @@ func (c *Context) SetScroll(id ID, x, y float64) {
 
 // AnchorScroll is SetScroll for a view that states its position again every
 // frame, such as a list kept on an anchor item (base.VList): the offset is
-// the same place in other terms, so a trackpad's stretch of the box stays.
+// the same place in other terms, so a trackpad's stretch of the box stays,
+// and a glide on its way goes as far as it still had to.
 func (c *Context) AnchorScroll(id ID, x, y float64) {
 	b := &c.boxes[id]
-	b.scroll, b.scrollTgt = [2]float64{x, y}, [2]float64{x, y}
+	b.scrollTgt[0] += x - b.scroll[0]
+	b.scroll[0] = x
+	c.AnchorScrollY(id, y)
 }
 
 // SetScrollY is SetScroll on the vertical axis alone: the horizontal offset,
@@ -449,7 +452,8 @@ func (c *Context) SetScrollY(id ID, y float64) {
 // AnchorScrollY is AnchorScroll on the vertical axis alone, as SetScrollY.
 func (c *Context) AnchorScrollY(id ID, y float64) {
 	b := &c.boxes[id]
-	b.scroll[1], b.scrollTgt[1] = y, y
+	b.scrollTgt[1] += y - b.scroll[1]
+	b.scroll[1] = y
 }
 
 // ScrollTo sets the scroll target of id; the offset approaches it. The target

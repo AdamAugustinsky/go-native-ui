@@ -8,6 +8,7 @@ import (
 	"unsafe"
 
 	"gonativeui/internal/cf"
+	"gonativeui/internal/slab"
 )
 
 // Paragraph layout on macOS: CoreText's typesetter, the engine under AppKit's
@@ -33,6 +34,10 @@ type ctPara struct {
 	wdir  [1]int8
 	ell   [len(ellipsis)]byte
 	three [3]float64
+
+	recent  recentParas // what a streaming paragraph continues (resume_darwin.go)
+	resumed int         // the offset the last layout went on from
+	plain   bool        // tests: no short cuts (resume, fitRest)
 }
 
 const (
@@ -53,9 +58,12 @@ func (s *System) Layout(p *Para) ParaRef {
 	}
 	s.pl.b.reset()
 	if len(p.Fonts) > 0 && int(p.Fonts[0]) < len(s.fonts) && len(p.Text) > 0 {
-		s.layoutCT(p)
+		s.pl.resumed = s.resume(p)
+		s.layoutCT(p, s.pl.resumed)
 	}
-	return s.paras.insert(p, h, &s.pl.b)
+	r := s.paras.insert(p, h, &s.pl.b)
+	s.remember(p, r)
+	return r
 }
 
 // Paragraph returns the layout r. The view is valid until the next eviction of
@@ -89,9 +97,9 @@ func (s *System) reserveParas(b ParaBudget, declare bool) {
 		return
 	}
 	sc := scratchFor(b)
-	s.pl.b.reserve(sc.glyphs, sc.lines)
-	grow(&s.pl.u16b, sc.bytes+1)
-	grow(&s.pl.runs, sc.runs)
+	s.pl.b.reserve(&s.mem, sc.glyphs, sc.lines)
+	slab.Extend(&s.mem, &s.pl.u16b, sc.bytes+1, 0)
+	slab.Extend(&s.mem, &s.pl.runs, sc.runs, 0)
 	s.reserveScratch(sc.bytes)
 }
 
@@ -140,24 +148,28 @@ func (s *System) closePara() {
 	s.pl.mas, s.pl.style = 0, [2]uintptr{}
 }
 
-func (s *System) layoutCT(p *Para) {
+// layoutCT lays out p from the byte offset base on, the start of a line; the
+// lines before it are in pl.b already.
+func (s *System) layoutCT(p *Para, base int) {
 	pool := s.poolPush()
 	defer s.poolPop(pool)
 	pl := &s.pl
 	b := p.Text
-	pl.u16b = indexUTF16Into(pl.u16b[:0], b)
+	pl.u16b = indexUTF16Into(pl.u16b[:0], b[base:], base)
 	n16 := len(pl.u16b) - 1
-	str := s.cfString(b)
+	str := s.cfString(b[base:])
 	if str == 0 {
-		str = s.cfString(s.sanitized(b))
+		str = s.cfString(s.sanitized(b[base:]))
 	}
 	if str == 0 {
+		pl.b.reset()
 		return
 	}
 	if pl.mas == 0 {
 		pl.mas = s.fr.Reset().Arg(0).Arg(0).Call(sy.cfAttrCreateMutable).R0()
 		if pl.mas == 0 {
 			s.release(str)
+			pl.b.reset()
 			return
 		}
 	}
@@ -172,12 +184,21 @@ func (s *System) layoutCT(p *Para) {
 	s.fr.Reset().Arg(mas).Arg(0).Arg(cur).Arg(str).Call(sy.cfAttrReplaceString)
 	s.release(str)
 	pl.runs = styleRuns(pl.runs[:0], p)
-	for _, r := range pl.runs {
-		u0, u1 := pl.u16Of(r.start), pl.u16Of(r.end)
-		f := &s.fonts[s.paraFontKey(p, r.style)]
+	for i := 0; i < len(pl.runs); {
+		r, font := pl.runs[i], s.paraFontKey(p, pl.runs[i].style)
+		// Style runs in one font are one run of attributes: CoreFoundation would
+		// join them, at a third of the cost of a line of highlighted code.
+		for i++; i < len(pl.runs) && s.paraFontKey(p, pl.runs[i].style) == font; i++ {
+			r.end = pl.runs[i].end
+		}
+		if r.end <= base {
+			continue
+		}
+		u0, u1 := pl.u16Of(r.start), pl.u16Of(r.end) // (a start before base is unit 0)
+		f := &s.fonts[font]
 		s.fr.Reset().Arg(mas).Arg(uintptr(u0)).Arg(uintptr(u1 - u0)).Arg(f.attrs).ArgBool(true).Call(sy.cfAttrSetAttributes)
 	}
-	for ps := 0; ps < len(b); {
+	for ps := base; ps < len(b); {
 		pe := paraEnd(b, ps)
 		if pe < len(b) {
 			pe += newlineAt(b, pe)
@@ -190,6 +211,7 @@ func (s *System) layoutCT(p *Para) {
 	s.fr.Call1(sy.cfAttrEndEditing, mas)
 	ts := s.fr.Call1(sy.ctTypesetterCreate, mas)
 	if ts == 0 {
+		pl.b.reset()
 		return
 	}
 	defer s.release(ts)
@@ -199,17 +221,22 @@ func (s *System) layoutCT(p *Para) {
 	if p.Width < 1 {
 		wpt = unboundedWidthPt
 	}
-	var top float32
-	rtl := paraRTL(p, 0)
+	top := pl.b.height
+	rtl := paraRTL(p, base)
 	for start := 0; start < n16; {
-		cnt := int(s.fr.Reset().Arg(ts).Arg(uintptr(start)).ArgF64(wpt).Call(sy.ctTypesetterSuggestLineBreak).R0())
+		ln, cnt := s.fitRest(p, ts, start, wpt, scale, rtl)
+		fits := cnt > 0
+		if !fits {
+			cnt = int(s.fr.Reset().Arg(ts).Arg(uintptr(start)).ArgF64(wpt).Call(sy.ctTypesetterSuggestLineBreak).R0())
+		}
 		if cnt <= 0 {
 			cnt = n16 - start
 		}
 		end := start + cnt
 		last := p.MaxLines > 0 && len(pl.b.lines) == p.MaxLines-1 && end < n16
-		var ln Line
-		if last && p.Ellipsis {
+		if fits {
+			// ln is the line
+		} else if last && p.Ellipsis {
 			ln = s.ellipsisLine(p, ts, start, wpt, scale, rtl)
 		} else {
 			ln = s.ctLine(p, ts, start, cnt, scale, rtl)
@@ -239,6 +266,34 @@ func (s *System) layoutCT(p *Para) {
 	case !pl.b.truncated:
 		pl.b.fitLo, pl.b.fitHi = pl.b.width-fitSlack, float32(math.Inf(1))
 	}
+}
+
+// fitRest sets the rest of the paragraph's text, from unit u0 on, as one line
+// if it fits the width, and returns the units it takes; 0 if it does not fit,
+// or might not. Finding where a line breaks costs a quarter of a layout, and
+// the last line of a paragraph, a label and a line of code have no break to
+// find. It tries only what should fit, at half an em a character, and takes
+// only what fits with a point to spare, so CoreText decides every close call.
+func (s *System) fitRest(p *Para, ts uintptr, u0 int, wpt float64, scale float32, rtl bool) (Line, int) {
+	pl := &s.pl
+	cnt := len(pl.u16b) - 1 - u0
+	if pl.plain || float64(cnt)*float64(s.fonts[p.Fonts[0]].desc.SizePt)/2 > wpt {
+		return Line{}, 0
+	}
+	for i, b := int(pl.u16b[u0]), p.Text; i < len(b); i++ {
+		// Anything that breaks a line by itself, or that this code does not know.
+		if c := b[i]; c < ' ' && c != '\t' || c == 0x7F || c == 0xC2 && i+1 < len(b) && b[i+1] < 0xA0 || c == 0xE2 && newlineAt(b, i) > 0 {
+			return Line{}, 0
+		}
+	}
+	g0 := len(pl.b.glyphs)
+	ln := s.ctLine(p, ts, u0, cnt, scale, rtl)
+	if float64(ln.Width) > (wpt-1)*float64(scale) {
+		b := &pl.b
+		b.glyphs, b.xs, b.faces, b.clus, b.spanOf = b.glyphs[:g0], b.xs[:g0], b.faces[:g0], b.clus[:g0], b.spanOf[:g0]
+		return Line{}, 0
+	}
+	return ln, cnt
 }
 
 // ctLine sets the line of UTF-16 units [u0, u0+cnt) and appends its glyphs.
@@ -455,17 +510,17 @@ func (s *System) appendParaRun(p *Para, run uintptr, scale float32) {
 	}
 }
 
-// indexUTF16Into appends to dst the byte offset of every UTF-16 unit of the
-// CFString made from b (both units of a surrogate pair map to the pair's first
+// indexUTF16Into appends to dst the byte offset, plus base, of every UTF-16
+// unit of the CFString made from b (both units of a surrogate pair map to the pair's first
 // byte; an invalid byte is one unit, U+FFFD), then len(b).
-func indexUTF16Into(dst []uint32, b []byte) []uint32 {
+func indexUTF16Into(dst []uint32, b []byte, base int) []uint32 {
 	for i := 0; i < len(b); {
 		r, n := utf8.DecodeRune(b[i:])
-		dst = append(dst, uint32(i))
+		dst = append(dst, uint32(base+i))
 		if r >= 0x10000 {
-			dst = append(dst, uint32(i))
+			dst = append(dst, uint32(base+i))
 		}
 		i += n
 	}
-	return append(dst, uint32(len(b)))
+	return append(dst, uint32(base+len(b)))
 }

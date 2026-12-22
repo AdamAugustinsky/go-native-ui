@@ -122,9 +122,7 @@ func (r *loopRig) step() {
 	}
 	r.attempts++
 	if r.covered { // present's failed attempt
-		o.p.failed(r.now)
-		o.req.RequestFrame()
-		o.p.requested(r.now)
+		o.noFrame(r.now)
 		return
 	}
 	// drawFrame's build and its pacing, without a GPU
@@ -204,5 +202,65 @@ func TestHiddenWindowThatDrawsGoesIdle(t *testing.T) {
 	if r.drawn == 0 || r.drawn > 3 || o.UI.Animating() || o.p.needDraw {
 		t.Fatalf("hidden but drawing: %d frames in 2 s, animating %v, owed %v; want a frame or two, then idle",
 			r.drawn, o.UI.Animating(), o.p.needDraw)
+	}
+}
+
+// unseenScene counts what a window that cannot draw is told.
+type unseenScene struct {
+	spinnerScene
+	builds, unseen int
+}
+
+func (s *unseenScene) Build(c *ui.Context) { s.builds++; s.spinnerScene.Build(c) }
+func (s *unseenScene) Unseen()             { s.unseen++ }
+
+// A wake of a window that has no frame to draw into reaches its Unseener:
+// at once in a covered window, which then waits for the next wake, and after
+// the frame source has been silent for a second in one that nothing said is
+// covered (the screen is locked), which tries again ever more rarely.
+func TestWakeWithoutFramesReachesTheUnseener(t *testing.T) {
+	for _, said := range []bool{true, false} {
+		s := &unseenScene{}
+		o, err := NewOffscreen(Config{}, 400, 300, 2, s)
+		if err != nil {
+			skipOrFail(t, "offscreen rendering", err)
+		}
+		o.p = newPacer()
+		o.req = &fakeReq{}
+		r := &loopRig{t: t, o: o, now: 1e9}
+		r.run(500e6)
+		if s.unseen != 0 {
+			t.Fatalf("told %d times while it draws", s.unseen)
+		}
+
+		r.covered = true
+		if said {
+			o.onEvent(&platform.Event{Kind: platform.EvVisible})
+			r.run(5e9) // what it still owed parks it
+		}
+		builds := s.builds
+		for wake := range 3 {
+			s.unseen = 0
+			o.p.invalidate() // a Wake
+			r.run(2e9)
+			if s.unseen == 0 || said && s.unseen != 1 {
+				t.Fatalf("covered %v, wake %d: told %d times", said, wake, s.unseen)
+			}
+		}
+		r.attempts = 0
+		if r.run(60e9); r.attempts > 61 {
+			t.Fatalf("covered %v: %d attempts a minute with nothing to draw into", said, r.attempts)
+		}
+		if s.builds != builds {
+			t.Fatalf("covered %v: built %d frames nobody sees", said, s.builds-builds)
+		}
+
+		r.covered, s.unseen = false, 0
+		o.onEvent(&platform.Event{Kind: platform.EvVisible, Flags: platform.FlagDown})
+		o.onEvent(&platform.Event{Kind: platform.EvFrame})
+		if r.run(200e6); s.builds == builds || s.unseen != 0 {
+			t.Fatalf("shown again: %d frames, told %d times", s.builds-builds, s.unseen)
+		}
+		o.Close()
 	}
 }

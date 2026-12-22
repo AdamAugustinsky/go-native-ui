@@ -1,6 +1,10 @@
 package ui
 
-import "testing"
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
 
 func TestFinalChildExtentAndParentFirstShrink(t *testing.T) {
 	h := newHarness(t, 100, 100)
@@ -61,6 +65,27 @@ func TestKeysAndLabels(t *testing.T) {
 		// For "x##y###z" the first "##" starts a plain "##": identity is the whole label.
 		if d != c.disp || id != c.ident {
 			t.Errorf("SplitLabel(%q) = %q, %q; want %q, %q", c.in, d, id, c.disp, c.ident)
+		}
+	}
+	// Every label of up to nine bytes of "a" and "#", against the rules as written.
+	for n := range 10 {
+		for bits := range 1 << n {
+			b := bytes.Repeat([]byte("a"), n)
+			for i := range b {
+				if bits>>i&1 != 0 {
+					b[i] = '#'
+				}
+			}
+			in := string(b)
+			disp, ident, found := strings.Cut(in, "##")
+			if !found || ident == "" || ident[0] != '#' {
+				ident = in
+			} else {
+				ident = ident[1:]
+			}
+			if d, id := SplitLabel(in); d != disp || id != ident {
+				t.Fatalf("SplitLabel(%q) = %q, %q; want %q, %q", in, d, id, disp, ident)
+			}
 		}
 	}
 

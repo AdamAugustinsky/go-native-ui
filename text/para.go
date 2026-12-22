@@ -1,8 +1,9 @@
 package text
 
 import (
-	"encoding/binary"
+	"hash/maphash"
 	"math"
+	"unsafe"
 )
 
 // Paragraph layout (D42): a paragraph of styled text broken into lines at a
@@ -684,15 +685,9 @@ func paraRTL(p *Para, start int) bool {
 
 // hashPara hashes everything that keys a layout.
 func hashPara(p *Para) uint64 {
-	h := hashBytes(p.Text, 0x9E3779B97F4A7C15)
-	for i := range p.Spans {
-		s := &p.Spans[i]
-		h = mix64(h ^ uint64(s.Off) ^ uint64(s.Len)<<32)
-		h = mix64(h ^ uint64(s.Style) ^ uint64(s.Flags)<<16 ^ uint64(s.Tag)<<32)
-	}
-	for _, f := range p.Fonts {
-		h = mix64(h ^ uint64(f) ^ 0xF0F0<<32)
-	}
+	h := maphash.Bytes(runHashSeed, p.Text)
+	h = mix64(h ^ maphash.Bytes(runHashSeed, keyBytes(p.Spans))*0x9E3779B97F4A7C15)
+	h = mix64(h ^ maphash.Bytes(runHashSeed, keyBytes(p.Fonts))*0xF0F0F0F1)
 	h = mix64(h ^ uint64(math.Float32bits(p.Width)) ^ uint64(math.Float32bits(p.LineHeight))<<32)
 	var e uint64
 	if p.Ellipsis {
@@ -709,44 +704,14 @@ func mix64(x uint64) uint64 {
 	return x ^ x>>33
 }
 
-// hashBytes hashes b eight bytes at a time.
-func hashBytes(b []byte, seed uint64) uint64 {
-	h := seed ^ uint64(len(b))*0xFF51AFD7ED558CCD
-	for len(b) >= 8 {
-		h = (h ^ binary.LittleEndian.Uint64(b)) * 0x100000001B3
-		h ^= h >> 29
-		b = b[8:]
-	}
-	var t uint64
-	for i, c := range b {
-		t |= uint64(c) << (8 * i)
-	}
-	return mix64(h ^ t)
-}
+// A Span has no padding, so equal bytes are equal spans.
+var _ [16]byte = [unsafe.Sizeof(Span{})]byte{} // (a field that adds padding stops here)
 
-// sameSpans reports whether a and b are equal.
-func sameSpans(a, b []Span) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func sameFonts(a, b []FontKey) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+// keyBytes is the memory of a paragraph's spans or fonts. Its key is hashed and
+// compared for every paragraph of every frame, with a font for each style of the
+// view and, in code, a span per token.
+func keyBytes[T Span | FontKey](s []T) []byte {
+	return unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(s))), len(s)*int(unsafe.Sizeof(*new(T))))
 }
 
 // isNewlineAt reports whether a newline character starts at byte i of b, and

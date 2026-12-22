@@ -1,5 +1,7 @@
 package text
 
+import "gonativeui/internal/slab"
+
 // shelf is one horizontal strip of a page.
 type shelf struct {
 	y, h, x       int
@@ -76,6 +78,7 @@ const glyphPad = 1 // transparent pixels around every glyph
 // kind; entries and pixels in every other page stay valid. Any recycled page
 // bumps the generation so the renderer rebuilds references before drawing.
 type atlas struct {
+	mem     *slab.Arena // where the pages' pixels live; nil for the Go heap
 	pages   []*page
 	glyphs  glyphTable
 	gen     uint32
@@ -93,12 +96,15 @@ func (a *atlas) newPage(color bool, dim int) *page {
 	}
 	// A new page is dirty in full: GPU textures start with undefined
 	// contents, and the transparent padding between glyphs must reach them.
-	return &page{
+	p := &page{
 		color: color, bpp: bpp,
-		pix:   make([]byte, dim*dim*bpp),
 		pack:  packer{w: dim, h: dim, shelves: make([]shelf, 0, 64)},
 		dirty: true,
 	}
+	n := dim * dim * bpp
+	slab.Extend(a.mem, &p.pix, n, n)
+	p.pix = p.pix[:n]
+	return p
 }
 
 func (a *atlas) pixelsKind(color bool) int {

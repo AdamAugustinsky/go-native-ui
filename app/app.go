@@ -43,9 +43,11 @@ package app
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 
 	"gonativeui/gpu"
+	"gonativeui/internal/heaptrim"
 	"gonativeui/internal/sysinfo"
 	"gonativeui/menu"
 	"gonativeui/platform"
@@ -65,6 +67,17 @@ type Builder interface{ Build(c *ui.Context) }
 // first frame. In RenderOffscreen only UI, Text and R are set (Win and Surf
 // are nil).
 type Initer interface{ Init(a *App) error }
+
+// Unseener is optionally implemented by a Builder. Unseen runs on the main
+// thread, between frames, when the window owes a frame (a Wake, an event) and
+// has none to draw into: it is minimised or covered, on another space, or the
+// screen is locked or asleep. Build does not run until it shows again, so
+// what an app does there for what is new in its model, and that somebody not
+// looking at the window should know (a notification to post, the Dock's
+// badge), it does here as well. Unseen may run again with nothing new; no
+// frame follows it, and nobody is looking, whatever ui.Input.Focused last
+// said.
+type Unseener interface{ Unseen() }
 
 // Scripter is optionally implemented by a Builder, for benchmarks and tests.
 // Script runs before Build in every frame of RunBench and RenderOffscreen
@@ -146,6 +159,7 @@ type App struct {
 	cfg    Config
 	b      Builder
 	script Scripter // set by RunBench and RenderOffscreen only
+	clip   []byte   // what was copied, in an Offscreen
 
 	tr   translator
 	p    pacer
@@ -467,8 +481,11 @@ func (a *App) initUI() error {
 	a.UI = ui.New(a.Text)
 	uiDefaults(a.UI)
 	a.UI.ClipboardSet = platform.SetClipboardText
-	if a.sim != nil {
+	switch {
+	case a.sim != nil:
 		a.UI.ClipboardSet = a.sim.s.setClipboard
+	case a.Win == nil: // a render in memory, often a test, leaves the user's clipboard alone
+		a.UI.ClipboardSet = func(b []byte) { a.clip = append(a.clip[:0], b...) }
 	}
 	if a.appObject != nil && a.atlas != nil {
 		a.UI.ShareAtlas(a.atlas) // the app's glyph pages, uploaded once for every window (D30)
@@ -578,6 +595,13 @@ func (a *App) releaseRetired() {
 	a.retired = nil
 }
 
+// FitCollector fits Go's collector to an app with a window: the garbage
+// allowed between two collections is half the live heap, not all of it, and a
+// burst's memory goes back to the system once the app is quiet (GOGC in the
+// environment keeps the first from it). Run calls it; a program that measures
+// an app in an Offscreen calls it itself.
+func FitCollector() { heaptrim.Start() }
+
 // loop is the event loop of the app and all its windows (D30). See pacer for
 // the frame rules, which each window follows on its own: one pump waits on
 // all of them, each window's events are dispatched to it, and each draws
@@ -585,7 +609,11 @@ func (a *App) releaseRetired() {
 // object's pump (idleTurn).
 func (a *App) loop() error {
 	a.launch()
-	defer a.inspectStart()() // the agent bridge, with GNUI_INSPECT set in a development build (bridge_dev.go)
+	if a.bench == nil {
+		FitCollector() // a benchmark counts its own collections
+	}
+	os.Unsetenv("MallocLargeCache") // gnui package's, for this process alone: not for the programs it starts
+	defer a.inspectStart()()        // the agent bridge, with GNUI_INSPECT set in a development build (bridge_dev.go)
 	for !a.done {
 		if err := a.loopTurn(); err != nil {
 			return err
@@ -919,6 +947,7 @@ func (a *App) present(inHandler bool, passes int) bool {
 		a.consecFails, a.lastDrawT = 0, now
 		a.drewFrame(now)
 		a.p.drawn(a.more)
+		a.p.restHidden(now)
 		if bn := a.bench; bn != nil {
 			bn.after(a)
 		} else if r := a.root; r != nil && r != a && r.bench != nil && r.bench.measuring {
@@ -928,12 +957,23 @@ func (a *App) present(inHandler bool, passes int) bool {
 	}
 	a.beginFails++
 	a.consecFails++
-	// Nothing was painted: the repaint is still owed, and so is the frame
-	// request that will bring the slot to draw it in.
+	a.noFrame(now)
+	return false
+}
+
+// noFrame follows a draw attempt that found no frame to draw into, at now.
+// Nothing was painted: the repaint is still owed, and so is the frame request
+// that will bring the slot to draw it in. A window that cannot draw at all,
+// not one that waits for its next slot, tells its Unseener.
+func (a *App) noFrame(now int64) {
 	a.p.failed(now)
 	a.req.RequestFrame()
 	a.p.requested(now)
-	return false
+	if a.p.hidden || !a.p.paced {
+		if u, ok := a.b.(Unseener); ok {
+			u.Unseen()
+		}
+	}
 }
 
 // waitOnGlass pumps events until the first frame is on the display (macOS) or
