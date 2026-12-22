@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "file": "shaders.metallib",
-  "bytes": 32959,
-  "sha256": "7557d3acb0c56dfb0d08ad4f05a964af1a5c11d60a9d0cab8baa3d0d483bfd9b",
-  "source_sha256": "0e9e34c43528a941cdde56d2d6c1d5015b8859c121dbea9137a60ec68ac543b1",
+  "bytes": 33583,
+  "sha256": "a9928e8532134456ee03cacfd2c57d97934213e0ab941fe18a8fd9a157894fbf",
+  "source_sha256": "a557a35d742a092bb2995f1a00ff8d94c873db2ec74ce4e617e372fd93256a6c",
   "sources": [
     {
       "name": "quad",
-      "sha256": "14754a41415d03e1ce1aec1099f7b1aee5b18cc3c4d253c04599facafdb50755"
+      "sha256": "0dc4ceae0248189e63b6c88126e186de1aa3776507394bbb4545f70ac9fdb913"
     },
     {
       "name": "backdrop",
@@ -18,7 +18,7 @@
   "sdk": "macosx 15.5",
   "target": "air64-apple-macos14.0",
   "std": "metal3.1",
-  "generated": "2026-11-12T21:04:31Z",
+  "generated": "2026-12-22T00:42:49Z",
   "generated_by": "ci",
-  "commit": "365efffcf8e7822da34c984edca64977fc9c15a7"
+  "commit": "8683cf02dcb98f088f05accb53b1b44597119cb6"
 }
