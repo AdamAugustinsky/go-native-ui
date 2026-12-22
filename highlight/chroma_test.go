@@ -239,6 +239,7 @@ func TestRulesAreChromas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	got = bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n")) // as Git checks it out on Windows
 	if !bytes.Equal(got, want) {
 		t.Error("rules.go is not what internal/lexers gives; run with -rules")
 	}
