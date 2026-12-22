@@ -336,9 +336,8 @@ func BeginVList(c *ui.Context, label string, st *VListState, o VListOpts) VList 
 	// The body scrolls over a content of the estimated total, declared as
 	// 1/256-pixel virtual rows (ui.Context.ListRange) so that the first item
 	// of the flow, the anchor, is placed in float64 at its offset above the
-	// view's top. The scroll offset follows the position; while a glide of
-	// ui's runs it is left alone (the items are placed from the anchor,
-	// whatever the offset), unless it could not show the position.
+	// view's top. The scroll offset follows the position, and a glide of
+	// ui's with it: an older page may come while the wheel turns.
 	//
 	// Pinned to the bottom, the pile of all the items is the flow's only
 	// child, at the content's end, and the offset is set past the end: the
@@ -361,8 +360,8 @@ func BeginVList(c *ui.Context, label string, st *VListState, o VListOpts) VList 
 	default:
 		yPx, offPx := y*sc, st.offset*sc
 		// An explicit move always sets the offset, even one the view is at
-		// or while something animates: it lets go of a stretch.
-		if explicit || !have || (math.Abs(s-yPx) > 0.25 && !c.Animating()) || s-offPx < -1e-9 || s > max(content-view*sc, 0)+1e-9 {
+		// or while it glides: it lets go of a stretch.
+		if explicit || !have || math.Abs(s-yPx) > 0.25 || s-offPx < -1e-9 || s > max(content-view*sc, 0)+1e-9 {
 			vlSetScroll(c, v.Body, yPx, explicit, v.minW > 0)
 			s = yPx
 		}
