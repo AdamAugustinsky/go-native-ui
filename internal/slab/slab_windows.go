@@ -18,9 +18,15 @@ const (
 	pageReadWrite = 4
 )
 
+// call is proc.Call without a list of arguments in the Go heap.
+func call(proc *syscall.LazyProc, args ...uintptr) uintptr {
+	r, _, _ := syscall.SyscallN(proc.Addr(), args...)
+	return r
+}
+
 // reserve sets n bytes of address space aside; nil if the system refuses.
 func reserve(n int) []byte {
-	r, _, _ := virtualAlloc.Call(0, uintptr(n), memReserve, pageReadWrite)
+	r := call(virtualAlloc, 0, uintptr(n), memReserve, pageReadWrite)
 	if r == 0 {
 		return nil
 	}
@@ -29,7 +35,7 @@ func reserve(n int) []byte {
 }
 
 func release(mem []byte) {
-	virtualFree.Call(uintptr(unsafe.Pointer(&mem[0])), 0, memRelease)
+	call(virtualFree, uintptr(unsafe.Pointer(&mem[0])), 0, memRelease)
 }
 
 // commit makes the first n bytes usable: they count against the system's
@@ -38,7 +44,7 @@ func (m *mapping) commit(n int) bool {
 	if n <= m.use {
 		return true
 	}
-	if r, _, _ := virtualAlloc.Call(uintptr(unsafe.Pointer(&m.mem[0])), uintptr(n), memCommit, pageReadWrite); r == 0 {
+	if call(virtualAlloc, uintptr(unsafe.Pointer(&m.mem[0])), uintptr(n), memCommit, pageReadWrite) == 0 {
 		return false
 	}
 	m.use = n
