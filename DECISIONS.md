@@ -1718,7 +1718,7 @@ With `o = outer`, `i = inner` and the ring `r = o - i`, this is `F·o + r·(B - 
 - **A composer or a text area has room for what people type** (4,000 bytes), not for the longest text it allows.
 - **macOS's allocator gives back large blocks when they are freed:** `gnui package` sets `MallocLargeCache=0` in `LSEnvironment`. It keeps them otherwise, and nothing takes them back: a program that allocated and freed 80 MB in blocks of five sizes rests at 81 MB, at 2.8 with the setting (macOS 27.3, a signed and hardened bundle opened by LaunchServices). `malloc_zone_pressure_relief`, the documented call, returns 0 there and frees nothing. In A3's session it takes 15 to 40 MB off what the app rests at and 30 to 40 off its peak, for no CPU we could measure.
 
-**Numbers.** 1,500 messages and 400 photos, offscreen, at rest: 248 → 100 MB, peak 360 → 203. A3's client in a scripted session (200 conversations, one of 5,000 items): 162 → 115 MB at rest with the last two merges, 14 of them the harness's.
+**Numbers.** 1,500 messages and 400 photos, offscreen, at rest: 248 → 100 MB, peak 360 → 203. A3's client in a scripted session (200 conversations, one of 5,000 items): 162 → 115 MB at rest with the last two merges and 94 to 99 with the allocator's setting, 14 of them the harness's. Zap on a synthetic account of 3,000 chats and 200,000 messages: at rest 145 → 107, after a launch 188 → 131, its peak while 120 chats are opened 479 → 226.
 
 **What is left.** The driver charges 50 to 56 MB for about a second after any render pass, whatever it drew, and a window that draws holds 3 or 4 drawables (15 MB each at 2400×1560): an app that is drawing in a large window is over 100 MB whatever else it does. A swap chain of our own IOSurfaces would have fewer and smaller buffers; it needs its pacing measured on a 120 Hz display first. Direct3D has the operation for lent textures (`OfferResources`), not used yet.
 
@@ -1735,3 +1735,11 @@ With `o = outer`, `i = inner` and the ring `r = o - i`, this is `F·o + r·(B - 
 **Why.** A token cost a try of each of a state's 30 or so expressions and an allocation for each that failed: 14.4 ms and 98,000 allocations for 8 KB of Go. Now 0.093 ms and none, and 0.7 MB less binary.
 
 **Checked.** The tokens are chroma's: real sources, their prefixes, spliced sources and a fuzz target, in every language.
+
+## D114. An app hears of a wake that finds no frame (2026-12-21)
+
+**Decision.** `app.Unseener`, optional: when the window owes a frame and has none to draw into (minimised, covered, the display asleep), `Unseen` runs on the main thread in the place of `Build`, once for each wake of a window known to be hidden. The retries of a window that nothing reported as hidden wait twice as long each time, from 50 ms up to a second (D18's rules otherwise).
+
+**Why.** Such a window builds nothing, and rightly: nobody sees it, and `Build` with no frame would tell the app it was looked at. But an app that posts its notifications in `Build` posted them when the window showed, and one whose cores wait for `Build` to drain them let messages pile up (Zap, behind a lock screen). The retries were 20 a second for as long as the screen stayed so.
+
+**Checked.** `TestWakeWithoutFramesReachesTheUnseener` on the loop's logic with a virtual clock. Not on a covered window on screen: the test Mac was locked with its display awake, where windows went on drawing.
