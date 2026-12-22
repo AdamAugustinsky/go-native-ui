@@ -39,11 +39,20 @@ func KeyN(parent Key, n uint64) Key {
 // makes only the part after it the identity ("Name###id" shows "Name" and is
 // identified by "id", so the text may change without losing state).
 func SplitLabel(label string) (display, identity string) {
-	i := strings.Index(label, "##")
-	if i < 0 {
-		return label, label
+	// Not strings.Index: compiled with a profile, Go took it to keep the label,
+	// and every label joined at a call ("Name"+"###id") went to the heap.
+	i := 0
+	for {
+		j := strings.IndexByte(label[i:], '#')
+		if i += j; j < 0 || i+1 == len(label) {
+			return label, label
+		}
+		if label[i+1] == '#' {
+			break
+		}
+		i += 2
 	}
-	if strings.HasPrefix(label[i:], "###") {
+	if i+2 < len(label) && label[i+2] == '#' {
 		return label[:i], label[i+3:]
 	}
 	return label[:i], label
