@@ -22,8 +22,9 @@ package app
 //     occluded, the display is asleep, a link that stopped), the loop draws
 //     unpaced: frames are attempted without waiting for EvFrame. If the
 //     attempt fails again (nothing can be presented), it backs off by
-//     retryNs instead of spinning. Any EvFrame returns the loop to paced
-//     mode.
+//     retryNs instead of spinning, twice as long each time, up to silenceNs:
+//     a window behind the lock screen may owe a frame for hours. Any EvFrame
+//     returns the loop to paced mode.
 //   - While the window is hidden (minimised, covered, on another space) a
 //     draw attempt that finds no frame parks the loop: no retries, no
 //     waiting on the clock, until an event (the window shows, a frame
@@ -45,12 +46,13 @@ type pacer struct {
 	paced       bool   // EvFrame is being delivered (false after the silence fallback)
 	requestedAt int64  // when the outstanding frame request was made; 0 if none
 	retryAt     int64  // do not attempt a draw before this time; 0 if none
+	fails       uint8  // unpaced attempts that found no frame, one after another
 	inval       uint32 // calls of invalidate, for the debug overlay's causes (debug.go)
 }
 
 const (
 	silenceNs = int64(1e9)   // a requested frame this late means the frame source is silent
-	retryNs   = int64(50e6)  // unpaced backoff after a draw attempt that found no frame
+	retryNs   = int64(50e6)  // unpaced backoff after the first draw attempt that found no frame
 	hiddenNs  = int64(100e6) // between the unpaced frames of a hidden window
 )
 
@@ -64,7 +66,7 @@ func (p *pacer) invalidate() { p.needDraw, p.parked, p.inval = true, false, p.in
 // frameEvent handles EvFrame: a slot is free, the frame source is alive.
 func (p *pacer) frameEvent() {
 	p.frameReady, p.paced, p.parked = true, true, false
-	p.requestedAt, p.retryAt = 0, 0
+	p.requestedAt, p.retryAt, p.fails = 0, 0, 0
 }
 
 // hide records that the window is hidden (on) or shows again. Shown, a
@@ -74,7 +76,7 @@ func (p *pacer) hide(on bool) {
 	if p.hidden == on {
 		return
 	}
-	p.hidden, p.parked = on, false
+	p.hidden, p.parked, p.fails = on, false, 0
 	if !on {
 		p.needDraw, p.retryAt = true, 0
 		if !p.paced || !p.frameReady { // unless a frame event left a slot
@@ -139,7 +141,7 @@ func (p *pacer) poll(now int64) (draw, request bool) {
 func (p *pacer) drawn(more bool) {
 	p.needDraw = more
 	p.frameReady = !p.paced
-	p.retryAt = 0
+	p.retryAt, p.fails = 0, 0
 }
 
 // restHidden follows drawn, at now: a hidden window with no frame source to
@@ -152,7 +154,8 @@ func (p *pacer) restHidden(now int64) {
 
 // failed records a draw attempt that found no frame to draw into. The
 // repaint stays owed. Paced, the loop waits for the next EvFrame (it must
-// have requested one); unpaced it retries after retryNs; hidden it parks.
+// have requested one); unpaced it retries after retryNs or
+// more (fails); hidden it parks.
 func (p *pacer) failed(now int64) {
 	p.needDraw = true
 	p.frameReady = !p.paced
@@ -160,6 +163,7 @@ func (p *pacer) failed(now int64) {
 	case p.hidden:
 		p.parked = true // no frames while hidden: wait for an event
 	case !p.paced:
-		p.retryAt = now + retryNs
+		p.retryAt = now + min(retryNs<<p.fails, silenceNs)
+		p.fails = min(p.fails+1, 5)
 	}
 }

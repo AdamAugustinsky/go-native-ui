@@ -68,6 +68,17 @@ type Builder interface{ Build(c *ui.Context) }
 // are nil).
 type Initer interface{ Init(a *App) error }
 
+// Unseener is optionally implemented by a Builder. Unseen runs on the main
+// thread, between frames, when the window owes a frame (a Wake, an event) and
+// has none to draw into: it is minimised or covered, on another space, or the
+// screen is locked or asleep. Build does not run until it shows again, so
+// what an app does there for what is new in its model, and that somebody not
+// looking at the window should know (a notification to post, the Dock's
+// badge), it does here as well. Unseen may run again with nothing new; no
+// frame follows it, and nobody is looking, whatever ui.Input.Focused last
+// said.
+type Unseener interface{ Unseen() }
+
 // Scripter is optionally implemented by a Builder, for benchmarks and tests.
 // Script runs before Build in every frame of RunBench and RenderOffscreen
 // (never in Run, except for the steps of the agent bridge's "do", which a
@@ -946,12 +957,23 @@ func (a *App) present(inHandler bool, passes int) bool {
 	}
 	a.beginFails++
 	a.consecFails++
-	// Nothing was painted: the repaint is still owed, and so is the frame
-	// request that will bring the slot to draw it in.
+	a.noFrame(now)
+	return false
+}
+
+// noFrame follows a draw attempt that found no frame to draw into, at now.
+// Nothing was painted: the repaint is still owed, and so is the frame request
+// that will bring the slot to draw it in. A window that cannot draw at all,
+// not one that waits for its next slot, tells its Unseener.
+func (a *App) noFrame(now int64) {
 	a.p.failed(now)
 	a.req.RequestFrame()
 	a.p.requested(now)
-	return false
+	if a.p.hidden || !a.p.paced {
+		if u, ok := a.b.(Unseener); ok {
+			u.Unseen()
+		}
+	}
 }
 
 // waitOnGlass pumps events until the first frame is on the display (macOS) or

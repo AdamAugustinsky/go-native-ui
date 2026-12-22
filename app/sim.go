@@ -250,9 +250,7 @@ func (s *Sim) Advance(d time.Duration) (err error) {
 			}
 			if v.a.turn(now) {
 				if v.a.p.hidden {
-					v.a.p.failed(now)
-					v.RequestFrame()
-					v.a.p.requested(now)
+					v.a.noFrame(now)
 				} else if err = s.draw(v, now); err != nil {
 					return err
 				}
