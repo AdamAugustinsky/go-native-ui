@@ -358,7 +358,7 @@ jobs:
           ./bin/rexshot -o rex-macos.png -o-dark rex-macos-dark.png
           ./bin/listbench -o listbench-macos.png
           ./bin/listbench -exit-first -timeout 60s >/dev/null || true
-          bash "$RUNNER_TEMP/stallgate.sh" 'bench stalled|bench timed out|no frame callbacks|spike: timed out after|[0-9]+ measured frames, want' ./bin/listbench -bench -gate -allow-unpaced -budget-scale 3 -timeout 120s | tee listbench-macos.json
+          bash "$RUNNER_TEMP/stallgate.sh" 'bench stalled|bench timed out|no frame callbacks|spike: timed out after|[0-9]+ measured frames, want' ./bin/listbench -bench -gate -allow-unpaced -budget-scale 3 -timeout 240s | tee listbench-macos.json
           { echo '```json'; cat listbench-macos.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: pilot (offscreen PNG, windowed bench with the allocation gate)
         run: |
@@ -646,7 +646,7 @@ jobs:
         run: |
           ./bin/rexshot.exe -o rex-windows-${{ matrix.arch }}.png -o-dark rex-windows-${{ matrix.arch }}-dark.png
           ./bin/listbench.exe -o listbench-windows-${{ matrix.arch }}.png
-          ./bin/listbench.exe -bench -gate -allow-unpaced -budget-scale 3 -timeout 120s | tee listbench-windows-${{ matrix.arch }}.json
+          ./bin/listbench.exe -bench -gate -allow-unpaced -budget-scale 3 -timeout 240s | tee listbench-windows-${{ matrix.arch }}.json
           { echo '```json'; cat listbench-windows-${{ matrix.arch }}.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: pilot (offscreen PNG, windowed bench with the allocation gate)
         run: |
@@ -828,7 +828,7 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x800x24" \
             bash "$RUNNER_TEMP/stallgate.sh" 'bench stalled|bench timed out|no frame callbacks|spike: timed out after|[0-9]+ measured frames, want' ./bin/spike -bench -idle 5s -gate -allocsites -timeout 180s | tee spike-linux-${{ matrix.arch }}-x11.json
           xvfb-run -a -s "-screen 0 1280x800x24" \
-            ./bin/listbench -bench -gate -allocsites -allow-unpaced -budget-scale 3 -timeout 120s | tee listbench-linux-${{ matrix.arch }}-x11.json
+            ./bin/listbench -bench -gate -allocsites -allow-unpaced -budget-scale 3 -timeout 240s | tee listbench-linux-${{ matrix.arch }}-x11.json
           xvfb-run -a -s "-screen 0 1280x800x24" \
             ./bin/pilot -bench -gate -allow-unpaced -budget-scale 3 -timeout 420s | tee pilot-linux-${{ matrix.arch }}-x11.json
           xvfb-run -a -s "-screen 0 1280x800x24" \
@@ -845,7 +845,7 @@ jobs:
           for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-ci" ] && break; sleep 0.1; done
           [ -S "$XDG_RUNTIME_DIR/wayland-ci" ] || { cat weston.log; exit 1; }
           WAYLAND_DISPLAY=wayland-ci bash "$RUNNER_TEMP/stallgate.sh" 'bench stalled|bench timed out|no frame callbacks|spike: timed out after|[0-9]+ measured frames, want' ./bin/spike -bench -idle 5s -gate -allocsites -timeout 180s | tee spike-linux-${{ matrix.arch }}-wayland.json
-          WAYLAND_DISPLAY=wayland-ci ./bin/listbench -bench -gate -allow-unpaced -budget-scale 3 -timeout 120s | tee listbench-linux-${{ matrix.arch }}-wayland.json
+          WAYLAND_DISPLAY=wayland-ci ./bin/listbench -bench -gate -allow-unpaced -budget-scale 3 -timeout 240s | tee listbench-linux-${{ matrix.arch }}-wayland.json
           WAYLAND_DISPLAY=wayland-ci ./bin/pilot -bench -gate -allow-unpaced -budget-scale 3 -timeout 420s | tee pilot-linux-${{ matrix.arch }}-wayland.json
           WAYLAND_DISPLAY=wayland-ci ./bin/gallery -bench -gate -allow-unpaced -max-cpu-us 0 -timeout 420s | tee gallery-linux-${{ matrix.arch }}-wayland.json
           WAYLAND_DISPLAY=wayland-ci ./bin/notes -bench -gate -allow-unpaced -max-cpu-us 0 -timeout 420s | tee notes-linux-${{ matrix.arch }}-wayland.json

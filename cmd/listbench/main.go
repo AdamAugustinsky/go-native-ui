@@ -32,7 +32,7 @@ const (
 	pngW, pngH = 800, 500  // points; the PNG is at 2×
 	warmFrames = 120
 	measFrames = 600
-	maxWindows = 3 // 3 × 600 frames fit CI's 120 s timeout at the runners' ~20 fps
+	maxWindows = 6 // 6 × 600 frames fit CI's 240 s timeout at the runners' ~20 fps
 
 	defaultMaxCPUus = 4000 // ARCHITECTURE §11: main-thread CPU per frame
 )

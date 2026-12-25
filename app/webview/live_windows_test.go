@@ -119,8 +119,16 @@ func TestViewMatrix(t *testing.T) {
 		}
 	})
 	in := h.open(webview.Options{NewWindows: webview.NewWindowInPlace, CornerRadius: 9.5})
-	h.navigate(in, p.url("/popup"), "Popup") // Navigate before the controller: kept until it is ready
-	h.wait("the popup loaded in place", 20*time.Second, func() bool { return in.State().Title == "Page B" })
+	// Navigate before the controller: kept until it is ready. Not navigate,
+	// which waits to see the title Popup: the page opens /b in place 50 ms
+	// after it loads, and a poll on a loaded runner can first look after that
+	// (as in live_darwin_test.go). The 60 s are the controller's.
+	var err error
+	h.Do(func(*app.App) { err = in.Navigate(p.url("/popup")) })
+	if err != nil {
+		t.Fatalf("Navigate(/popup): %v", err)
+	}
+	h.wait("the popup loaded in place", 60*time.Second, func() bool { s := in.State(); return s.Title == "Page B" && s.URL == p.url("/b") })
 	h.Do(func(*app.App) {
 		if !webview.Rounded(in) {
 			t.Error("CornerRadius 9.5: the view's window is not rounded")

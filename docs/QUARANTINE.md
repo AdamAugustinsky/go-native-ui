@@ -48,6 +48,11 @@ What had main's CI red from 21 December, none quarantined:
 - `TestStallWatchWritesReports` (app, Windows), `3 reports kept, want 2` (50941715980): the test left its main thread in a watched phase, a second stall whose report could be counted before the prune. It leaves it in an unwatched one. `the report never got the stall's length` (44560770500, 50901558885) has no proven cause: on Windows the append gave up at the first error opening the file, as another program reading it gives; it tries again for a second.
 - `TestTwoWindowsPacedIndependentlyAndClosingOneKeepsTheOther` (app/applive, Windows arm64: 50968835948): `the idle window drew 1 frames`. The test counted every frame. It waits for the idle window's opening to be over, and counts the frames whose causes are not the system's (`widgettest.FramesSince`), as the other idle checks do; a failure names the causes.
 
+- listbench's allocation gate (Windows amd64 benches: 51744931769): `1 mallocs / 16 bytes`, all of them the runtime's (a timer heap, type-assertion caches), one in each of the three windows. It has six windows now (pilot and gallery have twelve), and CI's timeout has room for them. An allocation of listbench's own still fails, in any window.
+- `TestViewMatrix` (app/webview, Windows amd64: 51744315965): `the title Popup: not within 20s`, the race its macOS twin had. It waits for Page B only.
+
+Seen on this branch and open: `TestViewMatrix`'s idle gate on Windows arm64 (51744315965), `an idle view drew 2 frames of its own in 3 s: frame 4: input; frame 5: hover + input`. Pointer events that no test sent; perhaps the moves Windows posts when windows change under a still pointer, not shown.
+
 ## Fixed on p8-windows-flakes (2026-10-29)
 
 Flakes of the hosted Windows jobs (windows-2025 amd64, windows-11-arm arm64)
