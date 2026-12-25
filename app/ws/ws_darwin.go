@@ -34,6 +34,11 @@ const (
 	msgData   = 0 // NSURLSessionWebSocketMessageTypeData
 	utf8      = 4 // NSUTF8StringEncoding
 	idleLimit = 365 * 24 * time.Hour
+	// maxEarly bounds the receives asked for as connections open, before a
+	// reader wants them: each holds one of the process's objc.MaxBlocks blocks
+	// while the server says nothing. Past it a connection's first receive is
+	// its first read's.
+	maxEarly = 32
 	// maxConns is the size of the table blocks find their connection in.
 	maxConns = 1024
 )
@@ -45,9 +50,9 @@ var sys struct {
 	recvKind *objc.BlockKind
 	sendKind *objc.BlockKind
 
-	selReceive, selSend, selType, selData, selString, selDataEnc, selLength, selBytes     uintptr
-	selAlloc, selInitData, selInitString, selInitBytesNoCopy, selInitStrBytes, selRelease uintptr
-	selCloseCode, selCloseReason, selPing                                                 uintptr
+	selReceive, selSend, selType, selData, selString, selDataEnc, selLength, selBytes uintptr
+	selAlloc, selInitData, selInitString, selInitBytes, selInitStrBytes, selRelease   uintptr
+	selCloseCode, selCloseReason, selPing                                             uintptr
 }
 
 // conns is the table a block's context (slot | generation<<32) indexes.
@@ -56,6 +61,9 @@ var (
 	connsMu sync.Mutex
 	connGen uint32
 )
+
+// earlyReceives counts the connections whose early is set.
+var earlyReceives atomic.Int32
 
 // delegates maps a delegate object to its connection (handshake and close
 // callbacks only; they may allocate).
@@ -76,6 +84,13 @@ type darwinConn struct {
 	recv chan recvResult
 	sent chan error
 	rbuf []byte // the reader's buffer, filled by the receive's completion
+	// first is the receive asked for as the connection opened, armed while the
+	// reader has not taken it. A server can refuse with a close frame at once;
+	// a write that meets the closed connection then fails the task, and with
+	// no receive pending the close code was lost.
+	first objc.Request
+	armed bool        // the reader's
+	early atomic.Bool // first is outstanding with no reader waiting on it
 
 	opened    chan string   // the chosen subprotocol
 	completed chan struct{} // didCompleteWithError
@@ -163,7 +178,7 @@ func loadOnce() error {
 		{&sys.selType, "type"}, {&sys.selData, "data"}, {&sys.selString, "string"},
 		{&sys.selDataEnc, "dataUsingEncoding:"}, {&sys.selLength, "length"}, {&sys.selBytes, "bytes"},
 		{&sys.selAlloc, "alloc"}, {&sys.selInitData, "initWithData:"}, {&sys.selInitString, "initWithString:"},
-		{&sys.selInitBytesNoCopy, "initWithBytesNoCopy:length:freeWhenDone:"},
+		{&sys.selInitBytes, "initWithBytes:length:"},
 		{&sys.selInitStrBytes, "initWithBytes:length:encoding:"}, {&sys.selRelease, "release"},
 		{&sys.selCloseCode, "closeCode"}, {&sys.selCloseReason, "closeReason"},
 		{&sys.selPing, "sendPingWithPongReceiveHandler:"},
@@ -236,6 +251,7 @@ func onReceive(ctx uintptr, cb *ffi.CB) {
 	if c == nil {
 		return
 	}
+	c.endEarly()
 	fr := cb.Frame()
 	m, ns := cb.Int(1), cb.Int(2)
 	if m == 0 {
@@ -355,6 +371,7 @@ func osDial(ctx context.Context, rawURL string, o Options) (backend, string, err
 	}
 	select {
 	case sub := <-c.opened:
+		c.receiveEarly(fr)
 		return c, sub, nil
 	case <-c.completed:
 		c.release(fr)
@@ -415,6 +432,8 @@ func (c *darwinConn) release(fr *ffi.Frame) {
 	if c.session != 0 {
 		nsurl.Msg(fr, c.session, "invalidateAndCancel")
 	}
+	c.first.Cancel()
+	c.endEarly()
 	delegates.Delete(c.delegate)
 	unregister(c)
 	for _, o := range []uintptr{c.task, c.session, c.queue, c.delegate} {
@@ -424,6 +443,38 @@ func (c *darwinConn) release(fr *ffi.Frame) {
 	pop()
 }
 
+// receiveEarly asks for the first message before anything reads, unless
+// maxEarly connections wait for theirs or no block is free: the first read
+// asks then, and says why it cannot.
+func (c *darwinConn) receiveEarly(fr *ffi.Frame) {
+	if earlyReceives.Add(1) > maxEarly {
+		earlyReceives.Add(-1)
+		return
+	}
+	c.early.Store(true)
+	req, err := sys.recvKind.New(ctxOf(c))
+	if err != nil {
+		c.endEarly()
+		return
+	}
+	c.first, c.armed = req, true
+	c.receive(fr, req)
+}
+
+// endEarly gives back the connection's place among maxEarly, once: its first
+// receive completed, a reader took it, or the connection is released.
+func (c *darwinConn) endEarly() {
+	if c.early.CompareAndSwap(true, false) {
+		earlyReceives.Add(-1)
+	}
+}
+
+// receive asks the task for its next message, for req's completion.
+func (c *darwinConn) receive(fr *ffi.Frame, req objc.Request) {
+	fr.Reset().Arg(c.task).Arg(sys.selReceive).Arg(uintptr(req.Block())).Call(cf.MsgAddr())
+	req.Sent()
+}
+
 func (c *darwinConn) read(buf []byte) (MessageKind, []byte, error) {
 	if c.rerr != nil {
 		return 0, buf, c.rerr
@@ -431,15 +482,20 @@ func (c *darwinConn) read(buf []byte) (MessageKind, []byte, error) {
 	if c.closing.Load() {
 		return 0, buf, ErrClosed
 	}
-	c.rbuf = buf
-	req, err := sys.recvKind.New(ctxOf(c))
-	if err != nil {
-		return 0, buf, fmt.Errorf("ws: %w", err)
+	req, first := c.first, c.armed
+	if first {
+		c.armed = false
+		c.endEarly()
+	} else {
+		c.rbuf = buf
+		var err error
+		if req, err = sys.recvKind.New(ctxOf(c)); err != nil {
+			return 0, buf, fmt.Errorf("ws: %w", err)
+		}
+		fr := cf.Acquire()
+		c.receive(fr, req)
+		cf.Release(fr)
 	}
-	fr := cf.Acquire()
-	fr.Reset().Arg(c.task).Arg(sys.selReceive).Arg(uintptr(req.Block())).Call(cf.MsgAddr())
-	req.Sent()
-	cf.Release(fr)
 	var r recvResult
 	select {
 	case r = <-c.recv:
@@ -462,6 +518,9 @@ func (c *darwinConn) read(buf []byte) (MessageKind, []byte, error) {
 		c.rerr = c.readError(r.err)
 		c.dead.Store(true)
 		return 0, buf, c.rerr
+	}
+	if first && cap(buf) >= len(c.rbuf) { // it came in a buffer of its own
+		c.rbuf = append(buf[:0], c.rbuf...)
 	}
 	return r.kind, c.rbuf, nil
 }
@@ -525,10 +584,10 @@ func (c *darwinConn) write(kind MessageKind, data []byte) error {
 		ptr = uintptr(unsafe.Pointer(&data[0]))
 	}
 	if kind == Binary {
-		// The bytes stay ours: the send completes before WriteMessage
-		// returns.
+		// A copy, as a Text message's is: a write can return before the system
+		// is known to be done with it (the task ended, or Close gave up).
 		obj = fr.Reset().Arg(nsurl.Classes.Data).Arg(sys.selAlloc).Call(cf.MsgAddr()).R0()
-		obj = fr.Reset().Arg(obj).Arg(sys.selInitBytesNoCopy).Arg(ptr).Arg(uintptr(len(data))).Arg(0).Call(cf.MsgAddr()).R0()
+		obj = fr.Reset().Arg(obj).Arg(sys.selInitBytes).Arg(ptr).Arg(uintptr(len(data))).Call(cf.MsgAddr()).R0()
 		m = fr.Reset().Arg(nsurl.Classes.WSMessage).Arg(sys.selAlloc).Call(cf.MsgAddr()).R0()
 		m = fr.Reset().Arg(m).Arg(sys.selInitData).Arg(obj).Call(cf.MsgAddr()).R0()
 	} else {
@@ -540,6 +599,7 @@ func (c *darwinConn) write(kind MessageKind, data []byte) error {
 		m = fr.Reset().Arg(nsurl.Classes.WSMessage).Arg(sys.selAlloc).Call(cf.MsgAddr()).R0()
 		m = fr.Reset().Arg(m).Arg(sys.selInitString).Arg(obj).Call(cf.MsgAddr()).R0()
 	}
+	runtime.KeepAlive(data)
 	req, err := sys.sendKind.New(ctxOf(c))
 	if err != nil {
 		cf.CFRelease(fr, m)
@@ -550,20 +610,28 @@ func (c *darwinConn) write(kind MessageKind, data []byte) error {
 	req.Sent()
 	cf.CFRelease(fr, m)
 	cf.CFRelease(fr, obj)
-	// Wait for the completion: the system reads data until then. Close
-	// cancels the task, which completes the send with an error.
+	// Wait for the completion (backpressure). Close cancels the task, which
+	// completes the send with an error.
 	select {
 	case err = <-c.sent:
+	case <-c.completed:
+		// The task ended (the server closed). A send that met its end may
+		// never be completed: it is given up, unless its completion runs now.
+		if req.Cancel() {
+			err = ErrClosed
+		} else {
+			err = <-c.sent
+		}
 	case <-c.closedCh:
 		t := time.NewTimer(closeWait)
 		select {
 		case err = <-c.sent:
 		case <-t.C:
+			req.Cancel() // gives its block back
 			err = ErrClosed
 		}
 		t.Stop()
 	}
-	runtime.KeepAlive(data)
 	if err != nil {
 		if c.closing.Load() || c.dead.Load() {
 			return ErrClosed
