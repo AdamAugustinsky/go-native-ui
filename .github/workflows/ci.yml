@@ -13,8 +13,9 @@ name: ci
 # quarantined has no QUARANTINE and no -skip (an empty regexp skips every test).
 #
 # Job time (#30): macOS and Windows each run their tests and their windowed
-# benches as separate jobs side by side, so neither waits for the other. The
-# tests are cut in two shards by tools/testshard, which deals the packages out
+# benches as separate jobs side by side, so neither waits for the other, and the
+# benches as two jobs. The tests are cut in two shards (three on Windows arm64)
+# by tools/testshard, which deals the packages out
 # by their usual time on the OS and lists the slowest first (go test starts
 # them in that order): on macOS and Windows each shard is a job of its own; on
 # Linux, where the shared suite runs with no display and so the same on either
@@ -227,39 +228,40 @@ jobs:
         run: |
           GNUI_FS_REPORT=$RUNNER_TEMP/fs-report.txt go test -json -count=1 -skip "$QUARANTINE" $(go list $PKGS | grep -v -E "$PKGS_EXCLUDE|/widget/widgettest/live$" | go run ./tools/testshard -shard ${{ matrix.shard }}/2) | go run ./tools/testtimes -title "macOS arm64, shard ${{ matrix.shard }}/2" -raw test-macos-${{ matrix.shard }}.json
           { echo '```'; cat $RUNNER_TEMP/fs-report.txt || true; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
-      # widget/widgettest/live alone, after the rest (on shard 1): its
+      # widget/widgettest/live alone, after the rest (on shard 2, whose packages
+      # are done sooner; the other steps that run once are on shard 1): its
       # two-window tests count the frames an idle window draws, and with the
       # other live packages' windows opening beside them (the slowest first
       # put them all at the start of shard 1) an idle window drew 1 or 2
       # (TestWindowsPaceOnTheirOwn, TestTwoWindowsIdleAndAnimate, run
       # 41173949926); unsharded, it had started when most packages were done.
       - name: test widget/widgettest/live (alone)
-        if: ${{ !cancelled() && matrix.shard == 1 }}
+        if: ${{ !cancelled() && matrix.shard == 2 }}
         run: go test -json -count=1 -skip "$QUARANTINE" ./widget/widgettest/live | go run ./tools/testtimes -title "macOS arm64, widget/widgettest/live" -raw test-macos-live.json
-      # The steps below run once, on shard 2.
+      # The steps below run once, on shard 1.
       - name: vendored go-text font test
-        if: matrix.shard == 2
+        if: matrix.shard == 1
         run: go test -count=1 github.com/go-text/typesetting/font # vendored: CFF outline extraction allocates nothing (a system CFF font)
       - name: public-API build (gnui_publicapi, DECISIONS.md D53)
-        if: matrix.shard == 2
+        if: matrix.shard == 1
         run: |
           go vet -tags gnui_publicapi $(go list ./... | grep -v -E "$PKGS_EXCLUDE")
           go test -json -tags gnui_publicapi -count=1 -skip "$QUARANTINE" ./platform ./app | go run ./tools/testtimes -title "macOS arm64, gnui_publicapi" -raw test-macos-publicapi.json
       - name: invariant assertions (gnuiassert) and the simulated user's fixed seed
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: go test -json -tags gnuiassert -count=1 -skip "$QUARANTINE" ./core ./ui ./app/simtests/ui ./cmd/pilot/pilot | go run ./tools/testtimes -title "macOS arm64, gnuiassert" -raw test-macos-gnuiassert.json
       - name: ffi benchmarks
-        if: matrix.shard == 2
+        if: matrix.shard == 1
         run: go test -run '^$' -bench . -benchmem ./internal/ffi
       - name: a release build has no debug chord, menu or inspector panel (gnui_release)
-        if: ${{ !cancelled() && matrix.shard == 2 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: go test -tags gnui_release ./app -run 'Release' -count=1
       - name: GnuiShot on the hosted runner (informational, phase 6 T2)
         # Can a hosted runner capture its own windows with GnuiShot? It needs the
         # Screen Recording grant, which a runner cannot be given interactively.
         # This tries it and records the answer in the job summary; it never
         # fails the job.
-        if: ${{ !cancelled() && matrix.shard == 2 }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         continue-on-error: true
         timeout-minutes: 4
         run: |
@@ -300,10 +302,16 @@ jobs:
           if-no-files-found: ignore
 
   macos-bench:
-    name: macOS arm64 benches (Metal)
+    # Two jobs side by side, each with its own window server: the benches of a
+    # part still run one after the other, with nothing else on the desktop.
+    name: macOS arm64 benches (Metal) ${{ matrix.part }}/2
     if: inputs.only == '' || inputs.only == 'macos'
     runs-on: macos-15
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -338,6 +346,7 @@ jobs:
         # packages they link, and the linker runs for them in parallel.
         run: go build -trimpath -ldflags="-s -w" -o bin/ ./cmd/spike ./cmd/listbench ./cmd/pilot ./cmd/gallery ./examples/notes ./cmd/rexlook ./cmd/rexlook/rex/rexshot ./cmd/vlistbench ./cmd/imgbench
       - name: spike bench + gates
+        if: matrix.part == 1
         run: |
           # The first launch of a new binary pays the Gatekeeper/XProtect scan.
           ./bin/spike -exit-first -timeout 60s >/dev/null || true
@@ -354,6 +363,7 @@ jobs:
           fi
           grep -q "main thread was out of its run loop" spike-blocked.err || { cat spike-blocked.err; exit 1; }
       - name: listbench + rex (offscreen PNGs, windowed bench with the allocation gate)
+        if: matrix.part == 1
         run: |
           ./bin/rexshot -o rex-macos.png -o-dark rex-macos-dark.png
           ./bin/listbench -o listbench-macos.png
@@ -361,6 +371,7 @@ jobs:
           bash "$RUNNER_TEMP/stallgate.sh" 'bench stalled|bench timed out|no frame callbacks|spike: timed out after|[0-9]+ measured frames, want' ./bin/listbench -bench -gate -allow-unpaced -budget-scale 3 -timeout 120s | tee listbench-macos.json
           { echo '```json'; cat listbench-macos.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: pilot (offscreen PNG, windowed bench with the allocation gate)
+        if: matrix.part == 1
         run: |
           ./bin/pilot -o pilot-macos.png
           ./bin/pilot -exit-first -v -timeout 60s >/dev/null || true
@@ -369,23 +380,23 @@ jobs:
           bash "$RUNNER_TEMP/stallgate.sh" "$STALL" ./bin/pilot -bench -rows 1000000 -gate -allow-unpaced -budget-scale 3 -timeout 150s | tee pilot-1m-macos.json
           { echo '```json'; cat pilot-macos.json pilot-1m-macos.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: gallery (offscreen PNGs in light and dark, windowed bench with the allocation gate)
-        if: ${{ !cancelled() }} # a stalled pilot bench of the runner must not hide the gallery's result
+        if: ${{ !cancelled() && matrix.part == 1 }} # a stalled pilot bench of the runner must not hide the gallery's result
         run: |
           ./bin/gallery -o gallery-macos.png -o-dark gallery-macos-dark.png
           bash "$RUNNER_TEMP/stallgate.sh" 'bench stalled|bench timed out|no frame callbacks|spike: timed out after|[0-9]+ measured frames, want' ./bin/gallery -bench -gate -allow-unpaced -timeout 150s | tee gallery-macos.json
           { echo '```json'; cat gallery-macos.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: gallery with the debug overlay on (windowed bench with the allocation gate)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 2 }}
         run: |
           GNUI_DEBUG=overlay bash "$RUNNER_TEMP/stallgate.sh" 'bench stalled|bench timed out|no frame callbacks|spike: timed out after|[0-9]+ measured frames, want' ./bin/gallery -bench -gate -allow-unpaced -timeout 150s | tee gallery-overlay-macos.json
           { echo '```json'; cat gallery-overlay-macos.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: notes example (windowed bench with the allocation gate)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 2 }}
         run: |
           bash "$RUNNER_TEMP/stallgate.sh" 'bench stalled|bench timed out|no frame callbacks|spike: timed out after|[0-9]+ measured frames, want' ./bin/notes -bench -gate -allow-unpaced -timeout 150s | tee notes-macos.json
           { echo '```json'; cat notes-macos.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: rexlook (windowed bench with the allocation gate; native shell, then drawn)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 2 }}
         # The CPU budget (1000 µs/frame) is checked at 3x on the shared
         # runner (-budget-scale 3): -drawn takes ~970 µs/frame even on an
         # idle M-series Mac; only a catastrophic regression fails here.
@@ -400,7 +411,7 @@ jobs:
           fi
           grep -q "of our code in the measured windows" rexlook-planted.err || { cat rexlook-planted.err; exit 1; }
       - name: vlistbench (windowed bench with the allocation gate; the offscreen session runs in go test)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 2 }}
         # The list and edit time budgets (P99 and maximum) are checked at 3x
         # on the shared runner (-budget-scale 3): the edit budget is missed
         # now and then even on an idle Mac.
@@ -408,18 +419,19 @@ jobs:
           ./bin/vlistbench -bench -gate -allow-unpaced -budget-scale 3 -allocsites -timeout 240s | tee vlistbench-macos.json
           { echo '```json'; cat vlistbench-macos.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: imgbench (windowed image-grid bench with the allocation gate)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 2 }}
         run: |
           bash "$RUNNER_TEMP/stallgate.sh" 'bench stalled|bench timed out|no frame callbacks|spike: timed out after|[0-9]+ measured frames, want' ./bin/imgbench -bench -gate -allow-unpaced -timeout 150s | tee imgbench-macos.json
           { echo '```json'; cat imgbench-macos.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: live resize (two draws per transaction must not starve the drawable pool)
+        if: matrix.part == 2
         run: |
           ./bin/rexlook -live-resize-test | tee rexlook-live-resize-macos.json
           ./bin/pilot -live-resize-test | tee pilot-live-resize-macos.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: spike-macos
+          name: spike-macos-${{ matrix.part }}
           path: |
             spike-macos.json
             listbench-macos.json
@@ -485,7 +497,7 @@ jobs:
           if-no-files-found: error
 
   windows:
-    name: Windows ${{ matrix.arch }} (D3D11, WARP on runners) tests ${{ matrix.shard }}/2
+    name: Windows ${{ matrix.arch }} (D3D11, WARP on runners) tests ${{ matrix.shard }}/${{ matrix.shards }}
     if: inputs.only == '' || inputs.only == 'windows'
     needs: libghostty-windows
     runs-on: ${{ matrix.runner }}
@@ -496,10 +508,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: amd64, runner: windows-2025, shard: 1 }
-          - { arch: amd64, runner: windows-2025, shard: 2 }
-          - { arch: arm64, runner: windows-11-arm, shard: 1 }
-          - { arch: arm64, runner: windows-11-arm, shard: 2 }
+          - { arch: amd64, runner: windows-2025, shard: 1, shards: 2 }
+          - { arch: amd64, runner: windows-2025, shard: 2, shards: 2 }
+          # arm64 takes about twice as long for the same packages
+          - { arch: arm64, runner: windows-11-arm, shard: 1, shards: 3 }
+          - { arch: arm64, runner: windows-11-arm, shard: 2, shards: 3 }
+          - { arch: arm64, runner: windows-11-arm, shard: 3, shards: 3 }
     defaults:
       run:
         shell: bash
@@ -549,9 +563,9 @@ jobs:
           (New-Object -ComObject WScript.Shell).SendKeys('{ESC}')
           Start-Sleep -Seconds 1
           foreach ($n in 'WWAHost', 'SearchHost', 'StartMenuExperienceHost') { "$n after: $(@(Get-Process $n -ErrorAction SilentlyContinue).Count)" }
-      - name: test (shard ${{ matrix.shard }}/2)
+      - name: test (shard ${{ matrix.shard }}/${{ matrix.shards }})
         run: |
-          GNUI_FS_REPORT=$RUNNER_TEMP/fs-report.txt go test -json -count=1 -skip "$QUARANTINE" $(go list $PKGS | grep -v -E "$PKGS_EXCLUDE|/app/webview$|/cmd/vlistbench$" | go run ./tools/testshard -shard ${{ matrix.shard }}/2) | go run ./tools/testtimes -title "Windows ${{ matrix.arch }}, shard ${{ matrix.shard }}/2" -raw test-windows-${{ matrix.arch }}-${{ matrix.shard }}.json
+          GNUI_FS_REPORT=$RUNNER_TEMP/fs-report.txt go test -json -count=1 -skip "$QUARANTINE" $(go list $PKGS | grep -v -E "$PKGS_EXCLUDE|/app/webview$|/cmd/vlistbench$" | go run ./tools/testshard -shard ${{ matrix.shard }}/${{ matrix.shards }}) | go run ./tools/testtimes -title "Windows ${{ matrix.arch }}, shard ${{ matrix.shard }}/${{ matrix.shards }}" -raw test-windows-${{ matrix.arch }}-${{ matrix.shard }}.json
           { echo '```'; cat $RUNNER_TEMP/fs-report.txt || true; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       # app/webview alone, after the rest (on shard 2): WebView2's engine (a
       # browser and its renderer, GPU and utility processes) and its focused
@@ -578,7 +592,7 @@ jobs:
           if-no-files-found: ignore
 
   windows-bench:
-    name: Windows ${{ matrix.arch }} benches (D3D11, WARP on runners)
+    name: Windows ${{ matrix.arch }} benches (D3D11, WARP on runners) ${{ matrix.part }}/2
     if: inputs.only == '' || inputs.only == 'windows'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
@@ -586,8 +600,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: amd64, runner: windows-2025 }
-          - { arch: arm64, runner: windows-11-arm }
+          - { arch: amd64, runner: windows-2025, part: 1 }
+          - { arch: amd64, runner: windows-2025, part: 2 }
+          - { arch: arm64, runner: windows-11-arm, part: 1 }
+          - { arch: arm64, runner: windows-11-arm, part: 2 }
     defaults:
       run:
         shell: bash
@@ -639,38 +655,46 @@ jobs:
       - name: build the bench binaries once
         run: go build -trimpath -ldflags="-s -w" -o bin/ ./cmd/spike ./cmd/listbench ./cmd/pilot ./cmd/gallery ./examples/notes ./cmd/rexlook/rex/rexshot
       - name: spike bench + gates
+        if: matrix.part == 1
         run: |
           bash "$RUNNER_TEMP/stallgate.sh" 'bench stalled|bench timed out|no frame callbacks|spike: timed out after|[0-9]+ measured frames, want' ./bin/spike.exe -bench -idle 5s -gate -allocsites -timeout 180s | tee spike-windows-${{ matrix.arch }}.json
           { echo '```json'; cat spike-windows-${{ matrix.arch }}.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: listbench + rex (offscreen PNGs, windowed bench with the allocation gate)
+        if: matrix.part == 1
         run: |
           ./bin/rexshot.exe -o rex-windows-${{ matrix.arch }}.png -o-dark rex-windows-${{ matrix.arch }}-dark.png
           ./bin/listbench.exe -o listbench-windows-${{ matrix.arch }}.png
           ./bin/listbench.exe -bench -gate -allow-unpaced -budget-scale 3 -timeout 120s | tee listbench-windows-${{ matrix.arch }}.json
           { echo '```json'; cat listbench-windows-${{ matrix.arch }}.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: pilot (offscreen PNG, windowed bench with the allocation gate)
+        if: matrix.part == 1
         run: |
           ./bin/pilot.exe -o pilot-windows-${{ matrix.arch }}.png
           ./bin/pilot.exe -bench -gate -allow-unpaced -budget-scale 3 -timeout 420s | tee pilot-windows-${{ matrix.arch }}.json
           { echo '```json'; cat pilot-windows-${{ matrix.arch }}.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: gallery (offscreen PNGs in light and dark, windowed bench with the allocation gate)
+        if: matrix.part == 2
         run: |
           ./bin/gallery.exe -o gallery-windows-${{ matrix.arch }}.png -o-dark gallery-windows-${{ matrix.arch }}-dark.png
           ./bin/gallery.exe -bench -gate -allow-unpaced -max-cpu-us 0 -timeout 420s | tee gallery-windows-${{ matrix.arch }}.json
           { echo '```json'; cat gallery-windows-${{ matrix.arch }}.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: gallery with two windows (W1, D68; the idle one draws nothing while the bench measures)
+        if: matrix.part == 2
         run: |
           ./bin/gallery.exe -bench -gate -allow-unpaced -max-cpu-us 0 -timeout 420s -windows 2 | tee gallery-2w-windows-${{ matrix.arch }}.json
           { echo '```json'; cat gallery-2w-windows-${{ matrix.arch }}.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: notes example (windowed bench with the allocation gate)
+        if: matrix.part == 2
         run: |
           ./bin/notes.exe -bench -gate -allow-unpaced -max-cpu-us 0 -timeout 420s | tee notes-windows-${{ matrix.arch }}.json
           { echo '```json'; cat notes-windows-${{ matrix.arch }}.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: notes with two windows (W1, D68)
+        if: matrix.part == 2
         run: |
           ./bin/notes.exe -bench -gate -allow-unpaced -max-cpu-us 0 -timeout 420s -windows 2 | tee notes-2w-windows-${{ matrix.arch }}.json
           { echo '```json'; cat notes-2w-windows-${{ matrix.arch }}.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: shelldemo (W3, D66; hosts as child windows moved, hidden and shown every frame, with the allocation gate)
+        if: matrix.part == 1
         run: |
           go build -trimpath -ldflags="-s -w" -o bin/shelldemo.exe ./cmd/shelldemo
           ./bin/shelldemo.exe -bench -gate | tee shelldemo-windows-${{ matrix.arch }}.json
@@ -678,7 +702,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: spike-windows-${{ matrix.arch }}
+          name: spike-windows-${{ matrix.arch }}-${{ matrix.part }}
           path: |
             spike-windows-${{ matrix.arch }}.json
             listbench-windows-${{ matrix.arch }}.json
