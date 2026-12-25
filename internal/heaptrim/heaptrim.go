@@ -68,15 +68,20 @@ const liveHeap = "/gc/heap/live:bytes" // what the last collection found in use
 func watch(quiet time.Duration, percent int) *trimmer {
 	t := &trimmer{quiet: quiet, percent: percent,
 		live: []metrics.Sample{{Name: liveHeap}},
-		heap: []metrics.Sample{
-			{Name: "/memory/classes/heap/free:bytes"},    // free, and not returned
-			{Name: "/memory/classes/heap/objects:bytes"}, // in use, and garbage since the last collection
-			{Name: liveHeap},
-		}}
+		heap: heapSamples()}
 	t.timer = time.AfterFunc(time.Hour, t.fire)
 	t.timer.Stop()
 	t.collected()
 	return t
+}
+
+// heapSamples are what reclaimable reads, in its order.
+func heapSamples() []metrics.Sample {
+	return []metrics.Sample{
+		{Name: "/memory/classes/heap/free:bytes"},    // free, and not returned
+		{Name: "/memory/classes/heap/objects:bytes"}, // in use, and garbage since the last collection
+		{Name: liveHeap},
+	}
 }
 
 // sentinel is not a tiny object, which could share its block with a
