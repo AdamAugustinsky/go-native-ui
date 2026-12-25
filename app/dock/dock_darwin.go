@@ -102,6 +102,9 @@ func osBounce(critical bool) (Attention, error) {
 		// app (observed on macOS 26): the second is made.
 		id = objc.Send1(a, selRequestAttn, kind)
 	}
+	if int(id) < 0 {
+		id = 0 // what macOS 15 answers for an active app: no request was made
+	}
 	return Attention(id), nil
 }
 

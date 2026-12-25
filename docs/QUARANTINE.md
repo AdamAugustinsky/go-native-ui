@@ -39,6 +39,15 @@ To quarantine a test, add its name to the job's `QUARANTINE` regexp in
 job has none) and a row here with the failing run. To un-quarantine one, delete
 its name there and its row here.
 
+## Fixed on ci/green (2026-12-25)
+
+What had main's CI red from 21 December, none quarantined:
+
+- pilot's allocation gate (macOS benches: 41690313824, 41952210989, 50910554544, 50968835948): `1 allocation(s) of our code ... quad` or `emitGlyphFade`, 294912 bytes. A defect of ours: the draw list and the damage tracker's previous one are two buffers that take turns, and the session's largest frame had come only in one buffer's turns during the warm-up; a display-link stall changed the turns, and the other buffer grew in a measured session. `DamageTracker.Keep` makes the two the same size. `TestDamageLargestFrameAllocatesInNeitherTurn` fails without it.
+- `TestLiveDock` (app/dock, macOS: 41557064651, 41568745215, 41680294734, 50910554544 and others): `an active app got a bounce request: bounce:-1`. macOS 15 answers -1 where later ones answer 0; `dock.Bounce` and `platform.RequestAttention` give the 0 they document.
+- `TestStallWatchWritesReports` (app, Windows), `3 reports kept, want 2` (50941715980): the test left its main thread in a watched phase, a second stall whose report could be counted before the prune. It leaves it in an unwatched one. `the report never got the stall's length` (44560770500, 50901558885) has no proven cause: on Windows the append gave up at the first error opening the file, as another program reading it gives; it tries again for a second.
+- `TestTwoWindowsPacedIndependentlyAndClosingOneKeepsTheOther` (app/applive, Windows arm64: 50968835948): `the idle window drew 1 frames`. The test counted every frame. It waits for the idle window's opening to be over, and counts the frames whose causes are not the system's (`widgettest.FramesSince`), as the other idle checks do; a failure names the causes.
+
 ## Fixed on p8-windows-flakes (2026-10-29)
 
 Flakes of the hosted Windows jobs (windows-2025 amd64, windows-11-arm arm64)

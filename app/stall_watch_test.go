@@ -53,7 +53,10 @@ func TestStallWatchWritesReports(t *testing.T) {
 		t.Error("no native sample was asked for")
 	}
 
-	s.mark(phaseLoop, 0) // the main thread moves on
+	// The main thread moves on, to a phase that may last: in a watched one the
+	// rest of this test is a second stall, whose report the count of the files
+	// kept at the end could meet written and not yet pruned.
+	s.mark(phaseIdle, 0)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		b, _ = os.ReadFile(r.Path)
