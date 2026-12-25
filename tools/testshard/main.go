@@ -32,14 +32,15 @@ const otherSeconds = 5
 
 // seconds are the packages whose tests take 15 s or more on an OS's runners,
 // the slowest of its arches, rounded (CI runs 41082617966 and 41112603988,
-// 2026-10-30).
+// 2026-10-30; the gallery's and pilot's since their audits do not draw, run
+// 51744931769, 2026-12-25).
 var seconds = map[string]map[string]float64{
 	"darwin": {
 		"gonativeui/platform":             100,
 		"gonativeui/app/applive":          95,
 		"gonativeui/app":                  95,
-		"gonativeui/cmd/pilot/pilot":      80,
-		"gonativeui/cmd/gallery/gallery":  70,
+		"gonativeui/cmd/pilot/pilot":      75,
+		"gonativeui/cmd/gallery/gallery":  25,
 		"gonativeui/media":                70,
 		"gonativeui/cmd/gnui":             60,
 		"gonativeui/cmd/listbench":        50,
@@ -58,8 +59,8 @@ var seconds = map[string]map[string]float64{
 		"gonativeui/app/ws":               15,
 	},
 	"linux": {
-		"gonativeui/cmd/gallery/gallery":  390,
-		"gonativeui/cmd/pilot/pilot":      320,
+		"gonativeui/cmd/gallery/gallery":  100,
+		"gonativeui/cmd/pilot/pilot":      180,
 		"gonativeui/cmd/chromedemo/demo":  140,
 		"gonativeui/cmd/listbench":        130,
 		"gonativeui/app":                  105,
@@ -77,8 +78,8 @@ var seconds = map[string]map[string]float64{
 		"gonativeui/cmd/windowsdemo":      15,
 	},
 	"windows": {
-		"gonativeui/cmd/gallery/gallery":  510,
-		"gonativeui/cmd/pilot/pilot":      470,
+		"gonativeui/cmd/gallery/gallery":  160,
+		"gonativeui/cmd/pilot/pilot":      300,
 		"gonativeui/app/selfupdate":       440, // arm64; 70 on amd64
 		"gonativeui/cmd/listbench":        375,
 		"gonativeui/cmd/chromedemo/demo":  210,
