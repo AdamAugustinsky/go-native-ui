@@ -178,6 +178,12 @@ func AppKitShot(path string, p int, pref theme.Preference, scale float32, sys *t
 // runAppKit opens the offscreen window of AppKitShot and lets it settle; the
 // caller closes the window.
 func runAppKit(p int, pref theme.Preference, scale float32, sys *theme.SystemValues) (*app.Offscreen, error) {
+	return runAppKitFrames(p, pref, scale, sys, false)
+}
+
+// runAppKitFrames is runAppKit; noDraw builds the frames only
+// (app.Offscreen.NoDraw).
+func runAppKitFrames(p int, pref theme.Preference, scale float32, sys *theme.SystemValues, noDraw bool) (*app.Offscreen, error) {
 	s := NewAppKit(p, pref)
 	s.sys = sys
 	cfg := s.Config()
@@ -185,6 +191,7 @@ func runAppKit(p int, pref theme.Preference, scale float32, sys *theme.SystemVal
 	if err != nil {
 		return nil, err
 	}
+	off.NoDraw = noDraw
 	for range 8 {
 		off.Frame()
 	}

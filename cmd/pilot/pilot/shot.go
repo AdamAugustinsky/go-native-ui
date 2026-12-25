@@ -176,6 +176,8 @@ type Look struct {
 	System                     ui.Appearance
 	Inactive, Scrolled, Legacy bool
 	Mono                       bool
+
+	noDraw bool // build the frames only (app.Offscreen.NoDraw): the audits read no pixel
 }
 
 // RenderDirsShot renders the first frame Pilot shows for two real directories
@@ -286,6 +288,7 @@ func renderScene(pl *Pilot, w, h int, scale float32, look Look, setup, post func
 		pl.Close()
 		return nil, nil, err
 	}
+	o.NoDraw = look.noDraw
 	settle := func() error {
 		for n := 0; n < 600; n++ {
 			o.Frame()

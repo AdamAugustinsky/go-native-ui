@@ -41,6 +41,11 @@ func RenderOffscreen(cfg Config, wPx, hPx int, scale float32, b Builder, frames 
 // locked to its OS thread until Close, and must make every call.
 type Offscreen struct {
 	*App
+	// NoDraw builds the frames without rendering them: the image keeps what it
+	// had. For checks that read the layout or the semantics and no pixel, whose
+	// time is otherwise a software renderer's where there is no GPU.
+	NoDraw bool
+
 	img *image.RGBA
 }
 
@@ -101,7 +106,9 @@ func (o *Offscreen) Frame() (img *image.RGBA, more bool) {
 	a.settle = false
 	a.build(a.w, a.h, 1.0/60)
 	a.drawPlaceholders() // hosted native views have no window here
-	a.R.RenderToRGBA(a.w, a.h, a.cfg.Clear, &a.list, o.img.Pix)
+	if !o.NoDraw {
+		a.R.RenderToRGBA(a.w, a.h, a.cfg.Clear, &a.list, o.img.Pix)
+	}
 	if a.dbg != nil {
 		a.debugFrameEnd()
 	}

@@ -28,7 +28,7 @@ func TestAccessibilitySnapshot(t *testing.T) {
 func TestAccessibleNames(t *testing.T) {
 	for _, mode := range checkModes {
 		for _, name := range SceneNames() {
-			off, err := runScene(ShotOptions{Scene: name, Preference: mode.pref})
+			off, err := runScene(ShotOptions{Scene: name, Preference: mode.pref, noDraw: true})
 			if err != nil {
 				if os.Getenv("CI") == "" {
 					t.Skipf("offscreen rendering: %v", err)
@@ -41,7 +41,7 @@ func TestAccessibleNames(t *testing.T) {
 			off.Close()
 		}
 		for p, name := range AppKitPages {
-			off, err := runAppKit(p, mode.pref, 2, nil)
+			off, err := runAppKitFrames(p, mode.pref, 2, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
