@@ -76,6 +76,12 @@ type darwinConn struct {
 	recv chan recvResult
 	sent chan error
 	rbuf []byte // the reader's buffer, filled by the receive's completion
+	// first is the receive asked for as the connection opened, armed while the
+	// reader has not taken it. A server can refuse with a close frame at once;
+	// a write that meets the closed connection then fails the task, and with
+	// no receive pending the close code was lost.
+	first objc.Request
+	armed bool // the reader's
 
 	opened    chan string   // the chosen subprotocol
 	completed chan struct{} // didCompleteWithError
@@ -355,6 +361,10 @@ func osDial(ctx context.Context, rawURL string, o Options) (backend, string, err
 	}
 	select {
 	case sub := <-c.opened:
+		if req, err := sys.recvKind.New(ctxOf(c)); err == nil { // else the first read asks, and says why it cannot
+			c.first, c.armed = req, true
+			c.receive(fr, req)
+		}
 		return c, sub, nil
 	case <-c.completed:
 		c.release(fr)
@@ -415,6 +425,7 @@ func (c *darwinConn) release(fr *ffi.Frame) {
 	if c.session != 0 {
 		nsurl.Msg(fr, c.session, "invalidateAndCancel")
 	}
+	c.first.Cancel()
 	delegates.Delete(c.delegate)
 	unregister(c)
 	for _, o := range []uintptr{c.task, c.session, c.queue, c.delegate} {
@@ -424,6 +435,12 @@ func (c *darwinConn) release(fr *ffi.Frame) {
 	pop()
 }
 
+// receive asks the task for its next message, for req's completion.
+func (c *darwinConn) receive(fr *ffi.Frame, req objc.Request) {
+	fr.Reset().Arg(c.task).Arg(sys.selReceive).Arg(uintptr(req.Block())).Call(cf.MsgAddr())
+	req.Sent()
+}
+
 func (c *darwinConn) read(buf []byte) (MessageKind, []byte, error) {
 	if c.rerr != nil {
 		return 0, buf, c.rerr
@@ -431,15 +448,19 @@ func (c *darwinConn) read(buf []byte) (MessageKind, []byte, error) {
 	if c.closing.Load() {
 		return 0, buf, ErrClosed
 	}
-	c.rbuf = buf
-	req, err := sys.recvKind.New(ctxOf(c))
-	if err != nil {
-		return 0, buf, fmt.Errorf("ws: %w", err)
+	req := c.first
+	if c.armed {
+		c.armed = false // its message comes in a buffer of its own
+	} else {
+		c.rbuf = buf
+		var err error
+		if req, err = sys.recvKind.New(ctxOf(c)); err != nil {
+			return 0, buf, fmt.Errorf("ws: %w", err)
+		}
+		fr := cf.Acquire()
+		c.receive(fr, req)
+		cf.Release(fr)
 	}
-	fr := cf.Acquire()
-	fr.Reset().Arg(c.task).Arg(sys.selReceive).Arg(uintptr(req.Block())).Call(cf.MsgAddr())
-	req.Sent()
-	cf.Release(fr)
 	var r recvResult
 	select {
 	case r = <-c.recv:
@@ -554,6 +575,14 @@ func (c *darwinConn) write(kind MessageKind, data []byte) error {
 	// cancels the task, which completes the send with an error.
 	select {
 	case err = <-c.sent:
+	case <-c.completed:
+		// The task ended (the server closed). A send that met its end may
+		// never be completed: it is given up, unless its completion runs now.
+		if req.Cancel() {
+			err = ErrClosed
+		} else {
+			err = <-c.sent
+		}
 	case <-c.closedCh:
 		t := time.NewTimer(closeWait)
 		select {
