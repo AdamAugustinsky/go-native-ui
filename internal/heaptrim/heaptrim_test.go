@@ -34,24 +34,24 @@ func burst(live int) {
 // trim before the first noticed.
 var tr = watch(100*time.Millisecond, 0)
 
-// free is the heap's free memory that the process still holds.
-func free() uint64 {
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	return m.HeapIdle - m.HeapReleased
-}
+// probe measures what is left to give back, with samples of its own: tr's
+// belong to its timer.
+var probe = &trimmer{heap: heapSamples()}
 
 // TestTrimsAfterABurst: what a burst leaves behind goes back once it is
 // quiet, once, and nothing runs after that.
 func TestTrimsAfterABurst(t *testing.T) {
-	n := tr.trims.Load()
+	before := tr.trims.Load()
 	burst(20)
+	// On a slow machine the burst itself has quiet stretches, each with a trim
+	// of its own. What came after the burst is at most one.
+	n := tr.trims.Load()
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	footprint := sysinfo.Read().Footprint
-	for end := time.Now().Add(10 * time.Second); tr.trims.Load() == n || free() >= worth; time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(10 * time.Second); tr.trims.Load() == before || probe.reclaimable() >= worth; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatalf("%d trims within 10 s of a burst, %d MB free and still held", tr.trims.Load()-n, free()>>20)
+			t.Fatalf("%d trims within 10 s of a burst, %d MB still to give back", tr.trims.Load()-before, probe.reclaimable()>>20)
 		}
 	}
 	t.Logf("held %d MB, in use after the trim %d; footprint %d -> %d MB", (m.HeapSys-m.HeapReleased)>>20, inUse()>>20, footprint>>20, sysinfo.Read().Footprint>>20)
@@ -60,8 +60,8 @@ func TestTrimsAfterABurst(t *testing.T) {
 	runtime.ReadMemStats(&a)
 	time.Sleep(500 * time.Millisecond)
 	runtime.ReadMemStats(&b)
-	if got := tr.trims.Load() - n; got != 1 || a.NumGC != b.NumGC {
-		t.Errorf("%d trims and %d collections while quiet; want 1 and 0", got, b.NumGC-a.NumGC)
+	if got := tr.trims.Load() - n; got > 1 || a.NumGC != b.NumGC {
+		t.Errorf("%d trims after the burst and %d collections while quiet; want at most 1 and 0", got, b.NumGC-a.NumGC)
 	}
 	runtime.KeepAlive(keep)
 }

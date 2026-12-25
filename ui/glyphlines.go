@@ -59,7 +59,10 @@ type glyphCell struct {
 
 const (
 	minLineSlots = 256
-	minLineCells = 2048
+	// minLineCells holds twice what a phone-sized window full of text draws
+	// (900 to 1250 glyphs, 480×800 points of chat). With less, such a window
+	// would grow its cells at some later frame, whenever a denser screen came.
+	minLineCells = 4096
 )
 
 func (g *glyphLines) drop() {
