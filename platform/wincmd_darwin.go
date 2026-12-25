@@ -170,7 +170,7 @@ func RequestAttention(critical bool) int {
 	if critical {
 		typ = 0 // NSCriticalRequest
 	}
-	return int(objc.Send1(appObj.app, selRequestAttention, typ))
+	return max(int(objc.Send1(appObj.app, selRequestAttention, typ)), 0) // macOS 15 answers -1 for an active app: no request
 }
 
 // CancelAttention ends a request RequestAttention made. Main thread.

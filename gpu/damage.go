@@ -154,7 +154,9 @@ func (t *DamageTracker) Diff(l *DrawList, w, h int, clear [4]float32, epoch uint
 }
 
 // Keep takes the contents of l, the list of the last Diff, and leaves l
-// empty with the buffers of the frame before it. Without a Diff since the
+// empty with the buffers of the frame before it, as large as those it takes:
+// the two take turns, and a frame of the size of one already drawn must not
+// allocate because its turn is the smaller one's. Without a Diff since the
 // last Keep it does nothing.
 func (t *DamageTracker) Keep(l *DrawList) {
 	if !t.owed {
@@ -163,6 +165,12 @@ func (t *DamageTracker) Keep(l *DrawList) {
 	t.owed = false
 	t.prev, l.Quads = l.Quads, t.prev[:0]
 	t.prevBds, l.Backdrops = l.Backdrops, t.prevBds[:0]
+	if n := cap(t.prev); cap(l.Quads) < n {
+		l.Quads = make([]Quad, 0, n)
+	}
+	if n := cap(t.prevBds); cap(l.Backdrops) < n {
+		l.Backdrops = make([]Backdrop, 0, n)
+	}
 }
 
 func (t *DamageTracker) diff(l *DrawList, w, h int, writes []TextureWrite) Damage {

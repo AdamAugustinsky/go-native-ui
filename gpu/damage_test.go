@@ -447,3 +447,26 @@ func TestDamageKeepSwapsTheList(t *testing.T) {
 }
 
 var black4 = [4]float32{0, 0, 0, 1}
+
+// The list and the tracker's previous one are two buffers that take turns. A
+// large frame drawn in one turn (a session's largest, during a warm-up) must
+// not allocate when it comes again in the other's.
+func TestDamageLargestFrameAllocatesInNeitherTurn(t *testing.T) {
+	var tr DamageTracker
+	var l DrawList
+	frame := func(n int) {
+		tr.Keep(&l)
+		l.Reset()
+		for i := range n {
+			l.Add(Quad{Rect: [4]float32{float32(i % 60), 0, float32(i%60) + 1, 1}, Mode: ModeShape})
+		}
+		tr.Diff(&l, dmW, dmH, [4]float32{}, 0, nil)
+	}
+	for _, n := range []int{10, 10, 3000, 10} { // the large one in the even turn
+		frame(n)
+	}
+	sizes, i := []int{10, 3000}, 0 // AllocsPerRun's uncounted first run is an even turn, the counted one an odd
+	if got := testing.AllocsPerRun(1, func() { frame(sizes[i]); i++ }); got != 0 {
+		t.Errorf("a frame of a size drawn before allocated %v times in the other turn, want 0", got)
+	}
+}

@@ -189,6 +189,12 @@ func (s *stallWatch) appendResumed(e stallEnd) {
 		return
 	}
 	f, err := os.OpenFile(e.path, os.O_APPEND|os.O_WRONLY, 0)
+	// On Windows another program (a virus scanner reading the new file) can
+	// keep it from being opened for a moment.
+	for try := 0; err != nil && !os.IsNotExist(err) && try < 20; try++ {
+		time.Sleep(50 * time.Millisecond)
+		f, err = os.OpenFile(e.path, os.O_APPEND|os.O_WRONLY, 0)
+	}
 	if err != nil {
 		return
 	}

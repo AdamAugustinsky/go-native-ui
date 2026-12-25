@@ -24,6 +24,7 @@ import (
 	"gonativeui/internal/testlock"
 	"gonativeui/platform"
 	"gonativeui/ui"
+	"gonativeui/widget/widgettest"
 )
 
 // The application object and its windows on Windows (the phase 8 plan's W1,
@@ -151,6 +152,8 @@ type handler struct {
 	quit  func(a *app.App, e *app.Event) // EvQuitRequested, when set
 	urls  func(a *app.App, e *app.Event) // EvOpenURLs, when set
 	next  int
+
+	settles int // twowin: how often it waited for the idle window's last opening frame
 }
 
 func (h *handler) Start(a *app.App) error {
@@ -233,6 +236,7 @@ func init() {
 		a1, b1 := &counter{}, &counter{}
 		var wa, wb *app.Win
 		var bIdle0, aBuilds0 int64
+		var bDebug0 uint64
 		h := &handler{}
 		h.start = func(a *app.App) error {
 			var err error
@@ -242,18 +246,31 @@ func init() {
 			if wb, err = a.OpenWindow(cfg, b1); err != nil {
 				return err
 			}
+			wb.App().EnableDebug(true)              // records what each of B's frames was drawn for
 			afterFor(500*time.Millisecond, wa.ID()) // both settle; the steps' posts draw only A
 			return nil
 		}
 		h.steps = []func(*app.App){
-			func(a *app.App) { // A starts animating
-				bIdle0, aBuilds0 = b1.builds.Load(), a1.builds.Load()
+			func(a *app.App) { // A starts animating, once B has drawn all its opening owed
+				if n := b1.builds.Load(); n != bIdle0 && h.settles < 10 {
+					bIdle0 = n
+					h.settles++
+					h.next-- // this step again
+					afterFor(500*time.Millisecond, wa.ID())
+					return
+				}
+				bDebug0, aBuilds0 = wb.App().DebugFrames(), a1.builds.Load()
 				a1.animate.Store(true)
 				wa.Wake()
 				afterFor(1500*time.Millisecond, wa.ID())
 			},
 			func(a *app.App) {
-				say("a_frames=%d b_frames_while_a_animated=%d", a1.builds.Load()-aBuilds0, b1.builds.Load()-bIdle0)
+				outside, rest := widgettest.FramesSince(wb.App(), bDebug0)
+				say("a_frames=%d b_frames_while_a_animated=%d b_frames_of_the_system=%d", a1.builds.Load()-aBuilds0, len(rest), outside)
+				for _, f := range rest {
+					fmt.Println("B drew " + f)
+				}
+				wb.App().EnableDebug(false)
 				a1.animate.Store(false)
 				wa.Close()
 				after(300 * time.Millisecond)
@@ -284,7 +301,7 @@ func TestTwoWindowsPacedIndependentlyAndClosingOneKeepsTheOther(t *testing.T) {
 		t.Errorf("the animating window drew %d frames in 1.5 s, want many\n%s", n, r.out)
 	}
 	if n := r.int("b_frames_while_a_animated"); n != 0 {
-		t.Errorf("the idle window drew %d frames while the other animated, want 0", n)
+		t.Errorf("the idle window drew %d frames of its own while the other animated, want 0\n%s", n, r.out)
 	}
 	if r.get("a_open") != "false" || r.int("windows") != 1 {
 		t.Errorf("after the close: open %s, windows %s", r.get("a_open"), r.get("windows"))
