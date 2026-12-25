@@ -45,6 +45,7 @@ func scene(t *testing.T, look Look) (*Pilot, *app.Offscreen) {
 func TestAuditLayout(t *testing.T) {
 	for _, s := range auditScenes {
 		t.Run(s.name, func(t *testing.T) {
+			s.look.noDraw = true
 			_, o := scene(t, s.look)
 			widgettest.AuditLayout(t, "pilot "+s.name, o.UI)
 		})

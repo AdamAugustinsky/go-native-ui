@@ -30,7 +30,7 @@ func TestAuditAppKitLegacyScrollers(t *testing.T) {
 				}
 			}
 		}
-		off, err := runAppKit(p, theme.ForceLight, scale, sys)
+		off, err := runAppKitFrames(p, theme.ForceLight, scale, sys, true)
 		if err != nil {
 			t.Fatal(err)
 		}

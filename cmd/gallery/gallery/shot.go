@@ -34,6 +34,8 @@ type ShotOptions struct {
 	Inactive bool
 	// Scrolled renders the content scrolled under the toolbar.
 	Scrolled bool
+
+	noDraw bool // build the frames only (app.Offscreen.NoDraw): the audits read no pixel
 }
 
 // SceneNames lists the scenes Shot renders: the whole window, each kind of
@@ -100,6 +102,7 @@ func runScene(o ShotOptions) (*app.Offscreen, error) {
 	if err != nil {
 		return nil, err
 	}
+	off.NoDraw = o.noDraw
 	fail := func(err error) (*app.Offscreen, error) { off.Close(); return nil, err }
 	for n := 0; ; n++ {
 		if _, more := off.Frame(); !more {

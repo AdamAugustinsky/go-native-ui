@@ -57,7 +57,7 @@ func TestAuditScenes(t *testing.T) {
 		}
 		for _, mode := range checkModes {
 			for _, name := range SceneNames() {
-				off, err := runScene(ShotOptions{Scene: name, Legacy: legacy, Preference: mode.pref})
+				off, err := runScene(ShotOptions{Scene: name, Legacy: legacy, Preference: mode.pref, noDraw: true})
 				if err != nil {
 					if os.Getenv("CI") == "" {
 						t.Skipf("offscreen rendering: %v", err)
@@ -71,7 +71,7 @@ func TestAuditScenes(t *testing.T) {
 	}
 	// the smallest window: the forms and the matrix still fit
 	for _, name := range SceneNames() {
-		off, err := runScene(ShotOptions{Scene: name, Width: 2 * MinWidthPt, Height: 2 * MinHeightPt})
+		off, err := runScene(ShotOptions{Scene: name, Width: 2 * MinWidthPt, Height: 2 * MinHeightPt, noDraw: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +95,7 @@ func TestAuditScenes(t *testing.T) {
 					}
 				}
 			}
-			off, err := runAppKit(p, mode.pref, scale, nil)
+			off, err := runAppKitFrames(p, mode.pref, scale, nil, true)
 			if err != nil {
 				t.Fatal(err)
 			}
