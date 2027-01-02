@@ -276,11 +276,8 @@ func textAreaPlaceholder(k *base.Kit, hint string, col Tint, disabled bool) {
 	if disabled {
 		pc = rc.TextDisabled.RGBA(r)
 	}
-	c.NextPos(pt(sc, rc.InsetX), pt(sc, rc.InsetY))
-	c.NextSize(ui.TextSize(0), ui.Px(s.Line))
-	c.NextFont(s.Font)
-	c.NextTextColor(pc)
-	c.BoxKeyed(ui.DrawText|base.Floating, ui.KeyN(c.ParentKey(), 2), base.StrBytes(hint))
+	x := pt(sc, rc.InsetX)
+	drawPlaceholder(c, ui.KeyN(c.ParentKey(), 2), hint, s.Font, pc, x, pt(sc, rc.InsetY), x, s.Line)
 }
 
 // settleDisabled drops what the hosted editor queued while the area is

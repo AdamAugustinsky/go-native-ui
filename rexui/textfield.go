@@ -2,6 +2,7 @@ package rexui
 
 import (
 	"gonativeui/icon"
+	"gonativeui/text"
 	"gonativeui/theme"
 	"gonativeui/ui"
 	"gonativeui/widget/base"
@@ -184,11 +185,7 @@ func field(k *base.Kit, label string, buf *ui.TextBuffer, placeholder string, o 
 		if ti.Disabled {
 			pc = rc.TextDisabled.RGBA(r)
 		}
-		theme.At(c, padL, 0, 0, h)
-		c.NextSize(ui.TextSize(0), ui.Px(h))
-		c.NextFont(font)
-		c.NextTextColor(pc)
-		c.BoxKeyed(ui.DrawText|base.Floating, ui.KeyN(ti.WrapKey, 2), base.StrBytes(placeholder))
+		drawPlaceholder(c, ui.KeyN(ti.WrapKey, 2), placeholder, font, pc, padL, 0, padR, h)
 	}
 	ring := ti.Visual.TextEntry() // a text-entry control rings however it got the focus
 	ringR := radius
@@ -200,4 +197,19 @@ func field(k *base.Kit, label string, buf *ui.TextBuffer, placeholder string, o 
 	}
 	k.EndTextInput(&ti)
 	return res
+}
+
+// drawPlaceholder draws a field's placeholder in the current parent, the
+// field's holder: one line h high, top from the holder's top, between padL
+// and padR from its sides. The box is as wide as the holder, never as its
+// text, so a placeholder longer than the field ends in "…" inside it (D105)
+// from the first frame and at every width. Every drawn placeholder goes
+// through here.
+func drawPlaceholder(c *ui.Context, key ui.Key, s string, font text.FontKey, col uint32, padL, top, padR, h float32) {
+	c.NextPos(0, top)
+	c.NextSize(ui.Pct(1), ui.Px(h))
+	c.NextPadding(padL, 0, padR, 0)
+	c.NextFont(font)
+	c.NextTextColor(col)
+	c.BoxKeyed(ui.DrawText|base.Floating, key, base.StrBytes(s))
 }

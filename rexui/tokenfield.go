@@ -231,11 +231,7 @@ func TokenField(k *base.Kit, label string, st *TokenFieldState, tokens *[]string
 		if vis.Disabled {
 			pc = fl.TextDisabled.RGBA(r)
 		}
-		theme.At(c, 0, 0, 0, lineH)
-		c.NextSize(ui.TextSize(0), ui.Px(lineH))
-		c.NextFont(font)
-		c.NextTextColor(pc)
-		c.BoxKeyed(ui.DrawText|base.Floating, ui.KeyN(wkey, 2), base.StrBytes(o.Placeholder))
+		drawPlaceholder(c, ui.KeyN(wkey, 2), o.Placeholder, font, pc, 0, 0, 0, lineH)
 	}
 	c.EndFlow()
 	// the outline just outside the frame, a floating child of the field's body
